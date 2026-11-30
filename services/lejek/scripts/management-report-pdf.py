@@ -249,18 +249,24 @@ def daily_report(salon, closed, goals_day):
 
 def monthly_overview(salons):
     values = []
+    partial_targets = False
     for index in SALES:
         actual = sum(salon['totals'][index] for salon in salons)
-        goals = [salon['targets'][index] for salon in salons]
-        target = sum(goals) if all(goal is not None for goal in goals) else None
-        values.append((f'{number(actual)} / {number(target)}', SALES_LABELS[index]))
+        goals = [salon['targets'][index] for salon in salons if salon['targets'][index] is not None]
+        target = sum(goals) if goals else None
+        partial = 0 < len(goals) < len(salons)
+        partial_targets |= partial
+        values.append((f'{number(actual)} / {number(target)}' + ('*' if partial else ''), SALES_LABELS[index]))
     rows = [
         [salon['salon']] + [
             f"{number(salon['totals'][i])} / {number(salon['targets'][i])}" for i in SALES
         ] for salon in salons
     ]
-    return [
-        report_tiles(values),
+    rows.append(['Razem', *(value for value, _ in values)])
+    story = [report_tiles(values)]
+    if partial_targets:
+        story.append(p('* Łączny plan obejmuje tylko salony z ustalonym celem dla danego wskaźnika.', 'hint'))
+    return story + [
         p('Wyniki według salonów', 'section'),
         table(['Salon (wynik / plan)', *SALES_LABELS.values()], rows,
               [.32, .17, .17, .17, .17], header_color=PLUM),

@@ -419,17 +419,27 @@ function monthlyReportOverview(salons) {
   const metrics=[['Zamówienia',6],['Faktury',7],['Rejestracje',8],['Opinie Google',9]];
   const combined=createResultsCard('monthly-report-overview-title');
   const indexByMetric={7:6,10:7,8:8,9:9};
-  for (const cell of combined.querySelectorAll('[data-seller-result]')) {
-    const index=indexByMetric[cell.dataset.sellerResult];
+  const resultAndTarget=(actual,target)=>reportNumber.format(actual)+' / '+(target==null?'—':reportNumber.format(target));
+  const totals=new Map(metrics.map(([,index])=>{
     const actual=salons.reduce((sum,salon)=>sum+salon.totals[index],0);
-    const plan=salons.every(salon=>salon.targets[index]!=null)
-      ?salons.reduce((sum,salon)=>sum+salon.targets[index],0):null;
-    cell.textContent=reportNumber.format(actual)+' / '+(plan==null?'—':reportNumber.format(plan));
+    const targets=salons.map(salon=>salon.targets[index]).filter(target=>target!=null);
+    const target=targets.length?targets.reduce((sum,value)=>sum+value,0):null;
+    return [index,{text:resultAndTarget(actual,target)+(targets.length>0&&targets.length<salons.length?'*':''),
+      partial:targets.length>0&&targets.length<salons.length}];
+  }));
+  for (const cell of combined.querySelectorAll('[data-seller-result]')) {
+    cell.textContent=totals.get(indexByMetric[cell.dataset.sellerResult]).text;
   }
   const heading=reportElement('h2','Wszystkie salony · razem');
   heading.id='monthly-report-overview-title';
-  overview.append(heading,combined,reportTable(['Salon',...metrics.map(([label])=>label)],
-    salons.map(salon=>[salon.salon,...metrics.map(([,index])=>reportNumber.format(salon.totals[index]))])));
+  overview.append(heading,combined);
+  if ([...totals.values()].some(total=>total.partial)) {
+    overview.append(reportElement('p','* Łączny plan obejmuje tylko salony z ustalonym celem dla danego wskaźnika.'));
+  }
+  overview.append(reportTable(['Salon (wynik / plan)',...metrics.map(([label])=>label)],[
+    ...salons.map(salon=>[salon.salon,...metrics.map(([,index])=>resultAndTarget(salon.totals[index],salon.targets[index]))]),
+    ['Razem',...metrics.map(([,index])=>totals.get(index).text)]
+  ]));
   return overview;
 }
 
