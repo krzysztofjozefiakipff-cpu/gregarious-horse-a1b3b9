@@ -815,49 +815,71 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const lessons=packs.flatMap(pack=>JSON.parse(pack.lessons));
       const position=lessons.length?Math.max(0,lessonDay(today)-lessonDay(packs[0].published_day))%lessons.length:0;
       const lesson=lessons.length?displayLesson(lessons[position]):null;
-      let ranking=null;
-      if (personal) {
-        const rankingStart=period?months[0]:today.slice(0,7);
-        const rankingEnd=period?months.at(-1):rankingStart;
-        const sellersInRanking=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
+      const rankingStart=period?months[0]:today.slice(0,7);
+      const rankingEnd=period?months.at(-1):rankingStart;
+      const lastDay=rankingEnd>=today.slice(0,7)?today:rankingEnd+'-31';
+      const loadRankedSellers=async(salon,group)=>{
+        const candidates=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
           WHERE ${accountRole('a','seller')} AND ${eligibleForPlans('a')}
           AND NOT EXISTS (SELECT 1 FROM archived_users WHERE email=a.email)
-          AND (a.salon=? OR a.salon IN (SELECT salon FROM dealer_group_salons WHERE group_name=?))`,
-          user.salon,groupName??null);
-        const entries=new Map(sellersInRanking.map(seller=>[seller.id,{...seller,counts:[0,0,0,0]}]));
-        const lastDay=rankingEnd>=today.slice(0,7)?today:rankingEnd+'-31';
-        const results=await list(db,`SELECT person,counters FROM daily_results
-          WHERE day>=? AND day<=? AND person IN (SELECT value FROM json_each(?)) AND ${includedDailyResult}`,
-          rankingStart+'-01',lastDay,
-          JSON.stringify([...entries.keys()]));
+          AND (a.salon=? OR a.salon IN (SELECT salon FROM dealer_group_salons WHERE group_name=?))`,salon,group);
+        const entries=new Map(candidates.map(seller=>[seller.id,{...seller,counts:[0,0,0,0]}]));
+        const results=await loadPlanActivity(db,rankingStart+'-01',lastDay,
+          'person IN (SELECT value FROM json_each(?))',[JSON.stringify([...entries.keys()])],false);
         for (const row of results) {
           const {counts}=entries.get(row.person);
           salesCounts(JSON.parse(row.counters)).forEach((count,index)=>{counts[index]+=count;});
         }
-        const sorted=[...entries.values()].filter(row=>row.counts.some(count=>count>0))
+        return [...entries.values()].filter(row=>row.counts.some(count=>count>0))
           .sort((a,b)=>compareSalesCounts(a,b)||(a.name??'').localeCompare(b.name??'','pl')||a.id-b.id);
-        const standings=rows=>{
-          let place=0;
-          return rows.map((row,index)=>{
-            if (index===0||compareSalesCounts(rows[index-1],row)!==0) place=index+1;
-            return {...row,place};
-          });
-        };
+      };
+      const standings=rows=>{
+        let place=0;
+        return rows.map((row,index)=>{
+          if (index===0||compareSalesCounts(rows[index-1],row)!==0) place=index+1;
+          return {...row,place};
+        });
+      };
+      const positionIn=(rows,id)=>{
+        const self=rows?.find(row=>row.id===id);
+        return self?{place:self.place,total:rows.length}:null;
+      };
+      let ranking=null;
+      let teamRanking=null;
+      if (personal) {
+        const sorted=await loadRankedSellers(user.salon,groupName??null);
         const salonRanks=standings(sorted.filter(row=>row.salon===user.salon));
         const groupRanks=groupName?standings(sorted):null;
-        const positionIn=rows=>{
-          const self=rows?.find(row=>row.id===user.id);
-          return self?{place:self.place,total:rows.length}:null;
-        };
         ranking={
-          salon:positionIn(salonRanks),
-          group:positionIn(groupRanks),
+          salon:positionIn(salonRanks,user.id),
+          group:positionIn(groupRanks,user.id),
           groupName:groupName??null,
           podium:(groupRanks??salonRanks).filter(row=>row.place<=3).map(row=>({
             place:row.place, name:row.name?.trim().split(/\s+/)[0]||'Handlowiec',
             salon:row.salon, self:row.id===user.id
           }))
         };
+      }
+      if (user.role==='manager') {
+        const assignments=await list(db,`SELECT salon,group_name FROM dealer_group_salons
+          WHERE salon IN (SELECT value FROM json_each(?))`,JSON.stringify([...managedSalons]));
+        const groupsBySalon=new Map(assignments.map(row=>[row.salon,row.group_name]));
+        const ranksByGroup=new Map();
+        teamRanking={};
+        for (const salon of managedSalons) {
+          const group=groupsBySalon.get(salon)??null;
+          const members=sellers.filter(seller=>seller.salon===salon&&seller.accountStatus!=='inactive');
+          if (!members.length) continue;
+          let ranks=ranksByGroup.get(group);
+          if (!ranks) {
+            const sorted=await loadRankedSellers(salon,group);
+            ranks=standings(sorted);
+            if (group) ranksByGroup.set(group,ranks);
+          }
+          for (const seller of members) {
+            teamRanking[seller.id]={position:positionIn(ranks,seller.id),scope:group?'grupy':'salonu'};
+          }
+        }
       }
       const groups=user.role==='admin'?await list(db,`SELECT g.name,
         (SELECT group_concat(salon, char(10)) FROM dealer_group_salons WHERE group_name=g.name) AS salons,
@@ -882,7 +904,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
         WHERE p.status='approved' AND ${lifePostAudience}
         ORDER BY p.published_day DESC,p.id DESC LIMIT 1`).bind('salon',user.salon).first():null;
       const departments=user.role==='group'?await list(db,'SELECT department,type,name,manager,salon FROM communication_departments WHERE group_name=? ORDER BY name,salon',user.group):[];
-      return json({signedInAs,previewUser,users,roles,departments,accountHeader,salonLifeHeadline:salonLife?.title??null,managerAssignments,groupBrand,tasksRead,role:user.role,dealerGroup:user.role==='group'?user.group:null,sellers,plans,reviewPlans,funnelPlans,sourcePlans,daily,teamDay,previousDaily,personal,dailyGoalCorrection:correction?JSON.parse(correction.goals):null,dailyGoalPlan,availableMonths:availableMonths.map(row=>row.month),calendar:calendar.filter(row=>!polishHoliday(row.day)),absenceAdjustments,brand:personal?brand:null,salons,groups,ranking,approvals:approvals.filter(row=>!polishHoliday(row.day)),cause,sidebarMode,meme,memeVotes,memeStories,giphy,giphyAvailable:Boolean(env.GIPHY_API_KEY),lesson,salon:user.salon??null,today});
+      return json({signedInAs,previewUser,users,roles,departments,accountHeader,salonLifeHeadline:salonLife?.title??null,managerAssignments,groupBrand,tasksRead,role:user.role,dealerGroup:user.role==='group'?user.group:null,sellers,plans,reviewPlans,funnelPlans,sourcePlans,daily,teamDay,previousDaily,personal,dailyGoalCorrection:correction?JSON.parse(correction.goals):null,dailyGoalPlan,availableMonths:availableMonths.map(row=>row.month),calendar:calendar.filter(row=>!polishHoliday(row.day)),absenceAdjustments,brand:personal?brand:null,salons,groups,ranking,teamRanking,approvals:approvals.filter(row=>!polishHoliday(row.day)),cause,sidebarMode,meme,memeVotes,memeStories,giphy,giphyAvailable:Boolean(env.GIPHY_API_KEY),lesson,salon:user.salon??null,today});
     }
     const [results,plans,accounts]=await Promise.all([
       list(db,'SELECT person,month,source,counters FROM results WHERE month IN ('+placeholders+') AND '+scope+' AND '+includedResult('results','results.month'),...months,...params),

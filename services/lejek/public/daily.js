@@ -890,17 +890,8 @@ function renderPlans(snapshot,month,type) {
     return [row];
   }));
   $('#seller-source-note').textContent='Miesiące z rozpisanym planem: '+saved.length+' / '+periodLength[type]+'.';
-  const ratedMetrics=metrics.filter(({goal})=>goal>0);
-  const average=ratedMetrics.length
-    ?ratedMetrics.reduce((total,{actual,goal})=>total+actual/goal,0)/ratedMetrics.length
-    :null;
-  const stars=average===null?null:Math.min(5,average*5);
-  const format=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0});
   $('#seller-goal-rating').hidden=false;
-  $('#rating-stars').hidden=stars===null;
-  $('#rating-stars').style.setProperty('--rating-fill',((stars??0)*20)+'%');
-  $('#seller-rating').textContent=stars===null?'Brak celów do oceny'
-    :format.format(stars)+' / 5 · '+format.format(average*100)+'% realizacji';
+  renderGoalRating(metrics,$('#rating-stars'),$('#seller-rating'));
   $('#pace').hidden=false;
   $('#pace-items').replaceChildren(...metrics.map(({index,label,actual,target,goal,delta})=>{
     const row=document.createElement('tr');
@@ -917,6 +908,19 @@ function renderPlans(snapshot,month,type) {
     return row;
   }));
   renderMotivator(metrics,snapshot.today);
+}
+
+function renderGoalRating(metrics,starsElement,label) {
+  const ratedMetrics=metrics.filter(({goal})=>goal>0);
+  const average=ratedMetrics.length
+    ?ratedMetrics.reduce((total,{actual,goal})=>total+actual/goal,0)/ratedMetrics.length
+    :null;
+  const stars=average===null?null:Math.min(5,average*5);
+  const format=new Intl.NumberFormat('pl-PL',{maximumFractionDigits:0});
+  starsElement.hidden=stars===null;
+  starsElement.style.setProperty('--rating-fill',((stars??0)*20)+'%');
+  label.textContent=stars===null?'Brak celów do oceny'
+    :format.format(stars)+' / 5 · '+format.format(average*100)+'% realizacji';
 }
 
 function monthlyMetrics(records,current,monthPlan,funnel,reviewTarget,day,daysLeft,isWorkday,isScheduled=isSalonWorkday,adjustment) {
@@ -1978,6 +1982,25 @@ function renderManagerDashboard(view,detailOnly=false) {
       badge.textContent=accountLabels[seller.accountStatus];
       badges.append(badge);
       summary.append(name,badges,progress+' · '+status+(hasDraft?' · Wyniki ze szkicem':'')+(weakest?' · '+weakest.label+': brakuje '+(-weakest.delta):''));
+      if (view.role==='manager') {
+        const ranking=view.teamRanking?.[seller.id];
+        const position=ranking?.position;
+        const evaluation=document.createElement('span');
+        evaluation.className='team-evaluation';
+        const place=reportElement('span',position
+          ?'Ranking '+ranking.scope+' · '+position.place+' / '+position.total
+          :'Ranking '+(ranking?.scope??'salonu')+' · brak miejsca');
+        const rating=document.createElement('span');
+        rating.className='team-rating';
+        const stars=reportElement('span','★★★★★');
+        stars.className='rating-stars';
+        stars.setAttribute('aria-hidden','true');
+        const label=document.createElement('span');
+        renderGoalRating(metrics,stars,label);
+        rating.append(stars,label);
+        evaluation.append(place,rating);
+        summary.append(evaluation);
+      }
       const figures=document.createElement('ul');
       figures.className='team-metrics';
       figures.setAttribute('role','list');
