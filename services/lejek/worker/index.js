@@ -409,6 +409,45 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     :user.role==='manager'?await list(db,'SELECT ? AS salon UNION SELECT salon FROM manager_salons WHERE manager=? ORDER BY salon',...params)
     :[{salon:user.salon}];
   const managedSalons=new Set(salons.map(({salon})=>salon));
+  if (path==='/api/social-leads') {
+    if (!['seller','manager'].includes(role)) return json({error:'Brak dostępu do zapytań.'},403);
+    const personalLeads=async()=>{
+      const brands=await list(db,`SELECT b.brand,s.checked_at FROM social_lead_brands b
+        LEFT JOIN social_lead_scans s USING(brand) WHERE b.person=? ORDER BY b.brand`,user.id);
+      const items=await list(db,`SELECT l.* FROM social_leads l
+        JOIN social_lead_brands b USING(brand) WHERE b.person=? AND l.published_at>=?
+        ORDER BY l.published_at DESC LIMIT 50`,user.id,new Date(Date.now()-72*3600000).toISOString());
+      return {brands,items:items.map(({details,...item})=>({...item,...JSON.parse(details)}))};
+    };
+    if (request.method==='GET'&&role==='seller') return json({role,...await personalLeads()});
+    if (role!=='manager') return json({error:'Marki przypisuje kierownik.'},403);
+    const team=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
+      WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
+      AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)
+      ORDER BY a.salon,a.name,a.id`,JSON.stringify([...managedSalons]));
+    if (request.method==='GET') {
+      const assignments=await list(db,`SELECT person,brand FROM social_lead_brands
+        WHERE person IN (SELECT value FROM json_each(?)) ORDER BY brand`,JSON.stringify(team.map(row=>row.id)));
+      const own=roles.includes('seller')?await personalLeads():null;
+      return json({role,own,team:team.map(person=>({...person,brands:assignments.filter(row=>row.person===person.id).map(row=>row.brand)}))});
+    }
+    if (preview||request.method!=='POST'||request.headers.get('Origin')!==url.origin||
+        request.headers.get('Content-Type')?.split(';')[0]!=='application/json') {
+      return json({error:'Nieprawidłowe żądanie.'},403);
+    }
+    const form=await request.json().catch(()=>null);
+    if (!team.some(row=>row.id===form?.person)||!Array.isArray(form.brands)||form.brands.length>10||
+        form.brands.some(brand=>typeof brand!=='string'||!/^\p{L}[\p{L}\p{N} &-]{0,39}$/u.test(brand.trim()))) {
+      return json({error:'Wybierz handlowca i podaj do 10 nazw marek.'},400);
+    }
+    const brands=[...new Set(form.brands.map(brand=>brand.trim().toUpperCase()))];
+    await db.batch([
+      db.prepare('DELETE FROM social_lead_brands WHERE person=?').bind(form.person),
+      ...brands.map(brand=>db.prepare('INSERT INTO social_lead_brands(person,brand) VALUES (?,?)').bind(form.person,brand))
+    ]);
+    return json({ok:true});
+  }
+
   const canManage=['admin','group','manager'].includes(user.role);
   // A delegated operator may manage only subordinate accounts in their full scope.
   const delegatedScope=user.role==='manager'

@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Zapytania z internetu · Bieg Wyżej</title>
+  <style>
+    body{font:16px/1.5 system-ui,sans-serif;background:#f8f2f8;color:#301935;margin:0}
+    main{max-width:760px;margin:auto;padding:24px 18px}
+    article,form{padding:18px;border:1px solid #e0d1e3;border-radius:12px;background:white;margin:14px 0}
+    input,select,button{box-sizing:border-box;font:inherit;padding:9px;border:1px solid #ad8db5;border-radius:8px}
+    input,select{width:100%;margin-bottom:12px}button{background:#451f4e;color:white;cursor:pointer}
+    a{color:#5d296a}h1{line-height:1.15}h2{font-size:19px;margin:0}p{margin:8px 0}
+  </style>
+  <script defer src="/narzedzia/zapytania.js"></script>
+</head>
+<body><main>
+  <a id="back" href="/daily.html#wiecej">Wróć do panelu</a>
+  <h1>Zapytania z internetu</h1>
+  <p id="status" role="status">Wczytywanie…</p>
+  <form id="assignment" hidden>
+    <label for="person">Handlowiec</label><select id="person"></select>
+    <label for="brands">Marki oddzielone przecinkiem</label>
+    <input id="brands" placeholder="OMODA, JAECOO" maxlength="410">
+    <button>Zapisz marki</button>
+  </form>
+  <section id="items" aria-label="Zapytania"></section>
+</main></body>
+</html>
