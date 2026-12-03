@@ -20,6 +20,8 @@
             <select id="account-role"></select>
           </label>
           <button type="button" id="account-tools-open" aria-haspopup="dialog">Narzędzia</button>
+          <button type="button" id="feedback-open" aria-haspopup="dialog" hidden>Zgłoś błąd lub pomysł</button>
+          <button type="button" id="feedback-inbox-open" aria-haspopup="dialog" hidden>Zgłoszenia użytkowników</button>
           <button type="button" id="department-menu-open" hidden>Zespół działu</button>
           <form class="panel-signout" method="post" action="/logout">
             <button type="submit">
@@ -183,4 +185,32 @@
   <form method="dialog"><button>Zamknij</button></form>
   <h2 id="account-tools-title">Narzędzia</h2>
   <!-- CALCULATORS -->
+</dialog>
+
+
+<dialog id="feedback-dialog" class="feedback-dialog" aria-labelledby="feedback-title">
+  <form method="dialog"><button class="secondary">Zamknij</button></form>
+  <h2 id="feedback-title">Zgłoś błąd lub pomysł</h2>
+  <form id="feedback-form">
+    <label>Rodzaj zgłoszenia
+      <select name="kind" required>
+        <option value="bug">Coś nie działa</option>
+        <option value="idea">Propozycja ulepszenia</option>
+      </select>
+    </label>
+    <label>Opis
+      <textarea name="description" rows="5" maxlength="3000" required aria-describedby="feedback-hint"></textarea>
+    </label>
+    <p id="feedback-hint">Podaj nazwę ekranu i opisz, co się stało lub co warto zmienić. Pomiń dane klientów i hasła.</p>
+    <button type="submit">Wyślij zgłoszenie</button>
+  </form>
+  <p id="feedback-status" role="status"></p>
+</dialog>
+
+<dialog id="feedback-inbox" class="feedback-dialog" aria-labelledby="feedback-inbox-title">
+  <form method="dialog"><button class="secondary">Zamknij</button></form>
+  <h2 id="feedback-inbox-title">Zgłoszenia użytkowników</h2>
+  <p id="feedback-inbox-status" role="status"></p>
+  <div id="feedback-items"></div>
+  <button type="button" id="feedback-more" class="secondary" hidden>Pokaż starsze zgłoszenia</button>
 </dialog>

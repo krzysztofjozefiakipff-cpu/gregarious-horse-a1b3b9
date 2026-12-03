@@ -247,3 +247,22 @@ html.lejek-app, .lejek-app * {
 #account-tools-dialog { width:min(1200px,calc(100% - 24px)); max-width:none; max-height:90dvh; overflow:auto; background:var(--paper); color:var(--ink); border:1px solid var(--line); border-radius:14px; padding:16px; }
 #account-tools-dialog::backdrop { background:#25162480; }
 #account-tools-dialog form { display:flex; justify-content:flex-end; }
+
+.feedback-dialog {
+  box-sizing: border-box;
+  width: min(94vw, 40rem);
+  max-height: 88dvh;
+  overflow: auto;
+  padding: clamp(14px, 4vw, 24px);
+}
+.feedback-dialog > form[method="dialog"] { display: flex; justify-content: flex-end; }
+#feedback-form { display: grid; gap: .75rem; }
+#feedback-form label { display: grid; gap: .25rem; }
+#feedback-form textarea { width: 100%; resize: vertical; font: inherit; }
+#feedback-form button { justify-self: start; }
+#feedback-hint { margin: 0; font-size: .9rem; }
+#feedback-items { display: grid; gap: .65rem; }
+#feedback-items details { border: 1px solid currentColor; border-radius: .55rem; padding: .65rem; }
+#feedback-items summary { cursor: pointer; font-weight: 650; }
+#feedback-items p { white-space: pre-wrap; overflow-wrap: anywhere; }
+#feedback-more { margin-top: .75rem; }

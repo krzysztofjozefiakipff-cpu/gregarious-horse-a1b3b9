@@ -340,6 +340,37 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
   }
 
   const user={...assigned,role,activeRole,activeDepartmentGroups,activeDepartmentSalons,group:head?.group_name};
+  if (path==='/api/user-feedback') {
+    if (preview) return json({error:'Zgłoszenia są dostępne z własnego konta.'},403);
+    if (request.method==='GET') {
+      if (!owner) return json({error:'Lista zgłoszeń jest dostępna dla administratora.'},403);
+      const before=url.searchParams.get('before');
+      const cursor=before===null?null:Number(before);
+      if (before!==null&&(!Number.isSafeInteger(cursor)||cursor<1)) return json({error:'Nieprawidłowa strona zgłoszeń.'},400);
+      const rows=await list(db,'SELECT * FROM user_feedback WHERE (? IS NULL OR id<?) ORDER BY id DESC LIMIT 51',cursor,cursor);
+      const items=rows.slice(0,50);
+      return json({items,next:rows.length>50?items.at(-1).id:null});
+    }
+    if (request.method!=='POST'||request.headers.get('Origin')!==url.origin||
+        request.headers.get('Content-Type')?.split(';')[0]!=='application/json') {
+      return json({error:'Nieprawidłowe żądanie.'},403);
+    }
+    const body=await request.json().catch(()=>null);
+    if (body?.action==='review') {
+      if (!owner) return json({error:'Tylko administrator może rozpatrzyć zgłoszenie.'},403);
+      if (!Number.isSafeInteger(body.id)||body.id<1) return json({error:'Wybierz zgłoszenie.'},400);
+      const item=await db.prepare('UPDATE user_feedback SET reviewed_at=coalesce(reviewed_at,?) WHERE id=? RETURNING reviewed_at')
+        .bind(new Date().toISOString(),body.id).first();
+      return item?json(item):json({error:'Nie znaleziono zgłoszenia.'},404);
+    }
+    const description=typeof body?.description==='string'?body.description.trim():'';
+    if (!['bug','idea'].includes(body?.kind)||!description||description.length>3000) {
+      return json({error:'Wybierz rodzaj zgłoszenia i wpisz opis do 3000 znaków.'},400);
+    }
+    const item=await db.prepare('INSERT INTO user_feedback(email,name,role,kind,description,submitted_at) VALUES (?,?,?,?,?,?) RETURNING id')
+      .bind(email,assigned?.name?.trim()||email,activeRole,body.kind,description,new Date().toISOString()).first();
+    return json({id:item.id},201);
+  }
   if (path==='/api/communication') return handleCommunication(request,url,db,user,email,preview);
   if (path==='/api/salon-life'||path==='/api/salon-life/photo') return handleSalonLife(request,url,db,user,roles,email,preview);
   if (role==='staff'&&path!=='/api/assistant'&&!(departmentAdministration&&path==='/api/users')) {

@@ -53,6 +53,7 @@ function renderAccountHeader({role,roles,accountHeader},preview=null) {
   foxAssistantOpen.hidden=Boolean(preview);
   foxAssistantRole=preview?null:role;
   setCommunicationRole(preview?null:role);
+  setFeedbackRole(preview?null:role);
 }
 
 const foxAssistantOpen=document.getElementById('fox-assistant-open');
@@ -472,3 +473,123 @@ for (const sellerToolMenu of document.querySelectorAll(".tools-menu")) {
     sellerToolResize.observe(body);
   };
 }
+
+const feedbackOpen=document.getElementById('feedback-open');
+const feedbackInboxOpen=document.getElementById('feedback-inbox-open');
+const feedbackDialog=document.getElementById('feedback-dialog');
+const feedbackInbox=document.getElementById('feedback-inbox');
+const feedbackForm=document.getElementById('feedback-form');
+const feedbackStatus=document.getElementById('feedback-status');
+const feedbackInboxStatus=document.getElementById('feedback-inbox-status');
+const feedbackItems=document.getElementById('feedback-items');
+const feedbackMore=document.getElementById('feedback-more');
+const feedbackDate=new Intl.DateTimeFormat('pl-PL',{dateStyle:'short',timeStyle:'short',timeZone:'Europe/Warsaw'});
+const feedbackKinds={bug:'Coś nie działa',idea:'Propozycja ulepszenia'};
+let feedbackRole=null;
+let feedbackCursor=null;
+let feedbackLoad;
+
+function setFeedbackRole(role) {
+  feedbackRole=role;
+  feedbackOpen.hidden=!role;
+  feedbackInboxOpen.hidden=role!=='admin';
+}
+
+async function requestFeedback({body,before,signal}={}) {
+  const params=new URLSearchParams({role:feedbackRole});
+  if (before) params.set('before',before);
+  const response=await fetch('/api/user-feedback?'+params,body
+    ?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}
+    :{signal});
+  const result=await response.json().catch(()=>null);
+  if (!response.ok||!result) throw new Error(result?.error||'Nie udało się połączyć. Spróbuj ponownie.');
+  return result;
+}
+
+feedbackOpen.onclick=()=>{
+  accountMenu.open=false;
+  feedbackDialog.showModal();
+};
+feedbackForm.onsubmit=async event=>{
+  event.preventDefault();
+  const button=feedbackForm.querySelector('button[type="submit"]');
+  if (button.disabled) return;
+  const fields=new FormData(feedbackForm);
+  button.disabled=true;
+  feedbackStatus.textContent='Zapisywanie zgłoszenia…';
+  try {
+    const {id}=await requestFeedback({body:{kind:fields.get('kind'),description:fields.get('description')}});
+    feedbackForm.reset();
+    feedbackStatus.textContent='Zgłoszenie nr '+id+' zostało przekazane administratorowi.';
+  } catch (error) {
+    feedbackStatus.textContent=error.message;
+  } finally {
+    button.disabled=false;
+  }
+};
+
+function renderFeedbackItem(item) {
+  const details=document.createElement('details');
+  const label=document.createElement('summary');
+  const reporter=document.createElement('p');
+  const description=document.createElement('p');
+  const reviewed=document.createElement('p');
+  label.textContent='#'+item.id+' · '+feedbackKinds[item.kind]+' · '+(item.reviewed_at?'Rozpatrzone':'Nowe');
+  reporter.textContent=item.name+' · '+item.email+' · '+(accountRoleNames[item.role]??item.role)+' · '+feedbackDate.format(new Date(item.submitted_at));
+  description.textContent=item.description;
+  details.append(label,reporter,description,reviewed);
+  if (item.reviewed_at) {
+    reviewed.textContent='Rozpatrzono '+feedbackDate.format(new Date(item.reviewed_at))+'.';
+  } else {
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='secondary';
+    button.textContent='Oznacz jako rozpatrzone';
+    button.onclick=async()=>{
+      button.disabled=true;
+      try {
+        const {reviewed_at}=await requestFeedback({body:{action:'review',id:item.id}});
+        label.textContent='#'+item.id+' · '+feedbackKinds[item.kind]+' · Rozpatrzone';
+        reviewed.textContent='Rozpatrzono '+feedbackDate.format(new Date(reviewed_at))+'.';
+        button.remove();
+        label.focus();
+      } catch (error) {
+        reviewed.textContent=error.message;
+        button.disabled=false;
+      }
+    };
+    details.append(button);
+  }
+  return details;
+}
+
+async function loadFeedbackInbox(before=null) {
+  feedbackLoad?.abort();
+  const load=new AbortController();
+  feedbackLoad=load;
+  feedbackMore.disabled=true;
+  feedbackInboxStatus.textContent='Wczytywanie zgłoszeń…';
+  try {
+    const {items,next}=await requestFeedback({before,signal:load.signal});
+    if (load.signal.aborted) return;
+    if (!before) feedbackItems.replaceChildren();
+    feedbackItems.append(...items.map(renderFeedbackItem));
+    feedbackCursor=next;
+    feedbackMore.hidden=!next;
+    feedbackInboxStatus.textContent=feedbackItems.childElementCount?'':'Brak zgłoszeń.';
+  } catch (error) {
+    if (!load.signal.aborted) feedbackInboxStatus.textContent=error.message;
+  } finally {
+    if (feedbackLoad===load) feedbackMore.disabled=false;
+  }
+}
+
+feedbackInboxOpen.onclick=()=>{
+  accountMenu.open=false;
+  feedbackItems.replaceChildren();
+  feedbackMore.hidden=true;
+  feedbackInbox.showModal();
+  void loadFeedbackInbox();
+};
+feedbackInbox.addEventListener('close',()=>feedbackLoad?.abort());
+feedbackMore.onclick=()=>void loadFeedbackInbox(feedbackCursor);
