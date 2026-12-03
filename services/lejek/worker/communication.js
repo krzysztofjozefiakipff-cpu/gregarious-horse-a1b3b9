@@ -202,8 +202,10 @@ async function handleCommunication(request,url,db,user,email,preview) {
       if (matches) recipients.add(member.email);
     }
     group=body.scope==='group'?body.audience:(await db.prepare('SELECT group_name FROM dealer_group_salons WHERE salon=?').bind(body.audience).first())?.group_name??null;
-    const heads=await list(db,'SELECT email FROM dealer_group_heads h WHERE group_name=? AND NOT EXISTS(SELECT 1 FROM archived_users x WHERE x.email=h.email)',group);
-    for (const head of heads) recipients.add(head.email);
+    if (body.scope==='group') {
+      const heads=await list(db,'SELECT email FROM dealer_group_heads h WHERE group_name=? AND NOT EXISTS(SELECT 1 FROM archived_users x WHERE x.email=h.email)',group);
+      for (const head of heads) recipients.add(head.email);
+    }
   } else return json({error:'Brak dostępu do wybranego odbiorcy.'},403);
   if (body.kind==='announcement'&&recipients.size===1) return json({error:'Wybrany odbiorca nie ma aktywnych użytkowników.'},400);
   const id=crypto.randomUUID();
