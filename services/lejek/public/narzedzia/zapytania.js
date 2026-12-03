@@ -30,7 +30,7 @@ function renderSeller({brands,items},status=element('status')) {
     link.href = item.url;
     link.target = '_blank';
     link.rel = 'noopener noreferrer';
-    link.textContent = 'Otwórz oryginalny post';
+    link.textContent = item.kind==='comment' ? 'Otwórz komentarz na Facebooku' : 'Otwórz oryginalny post';
     card.append(title,meta,description,link);
     element('items').append(card);
   }

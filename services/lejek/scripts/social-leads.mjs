@@ -1,11 +1,51 @@
 const hour = 60 * 60 * 1000;
+const facebookId = /^(?:[0-9]+|pfbid[a-zA-Z0-9]+)$/;
+const facebookPostPath = /^\/(?:groups\/[^/]+\/(?:posts|permalink)|[^/]+\/(?:posts|videos)|reel)\/([^/]+)$/;
+
+function canonicalFacebook(url) {
+  const params = new URLSearchParams();
+  const path = url.pathname.replace(/\/$/,'');
+  const post = path.match(facebookPostPath);
+  if (post) {
+    if (!facebookId.test(post[1])) return null;
+  } else if (['/permalink.php','/story.php'].includes(path)) {
+    const story = url.searchParams.get('story_fbid') ?? '';
+    const owner = url.searchParams.get('id') ?? '';
+    if (!facebookId.test(story) || !/^[0-9]+$/.test(owner)) return null;
+    params.set('story_fbid',story);
+    params.set('id',owner);
+    url.pathname = '/permalink.php';
+  } else {
+    return null;
+  }
+  for (const name of ['comment_id','reply_comment_id']) {
+    if (!url.searchParams.has(name)) continue;
+    const values = url.searchParams.getAll(name);
+    if (values.length!==1 || !/^[0-9]+$/.test(values[0])) return null;
+    params.set(name,values[0]);
+  }
+  if (post && params.has('comment_id')) {
+    url.pathname = path.replace(/^(\/groups\/[^/]+)\/permalink\//,'$1/posts/');
+  }
+  url.hostname = 'facebook.com';
+  url.search = params.toString();
+  url.hash = '';
+  url.pathname = url.pathname.replace(/\/$/,'');
+  return url.href;
+}
+
+function facebookComment(url) {
+  return url.hostname==='facebook.com' &&
+    (url.searchParams.has('comment_id') || url.searchParams.has('reply_comment_id'));
+}
+
 const canonicalPost = value => {
   try {
     const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password) return null;
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return null;
     const host = url.hostname.replace(/^(www|m|old)\./, '');
+    if (host==='facebook.com' || host==='mbasic.facebook.com') return canonicalFacebook(url);
     const allowed = {
-      'facebook.com': /^\/groups\/[^/]+\/(?:posts|permalink)\/\d+/,
       'reddit.com': /^\/r\/[^/]+\/comments\/[a-z0-9]+/,
       'x.com': /^\/[^/]+\/status\/\d+/,
       'twitter.com': /^\/[^/]+\/status\/\d+/,
@@ -33,8 +73,11 @@ export function parseSocialLeads(answer, now) {
       const url = canonicalPost(row.url);
       const date = Date.parse(row.publishedAt);
       if (!url || !cited.has(url) || !Number.isFinite(date) || date > now || date < now - 72 * hour) continue;
+      const comment = facebookComment(new URL(url));
+      if (row.kind==='comment' && !comment) continue;
       const clean = value => typeof value === 'string' ? value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'').replace(/(?:\+?\d[ ().-]*){9,}/g,'').trim().slice(0,320) : '';
       const details = Object.fromEntries(['model','budget','location','need'].map(key => [key,clean(row[key])]));
+      if (comment) details.kind = 'comment';
       if (details.need) leads.set(url,{url,publishedAt:new Date(date).toISOString(),details});
     } catch { /* Skip malformed search results. */ }
   }
@@ -61,7 +104,11 @@ export async function scanSocialLeads(db, search, now = Date.now()) {
     const extraTerms = phrases.length
       ? ' Użyj także tych dodatkowych fraz jako alternatywnych haseł w połączeniu z marką lub modelem: '+JSON.stringify(phrases)+'.'
       : '';
-    const answer = await search(`Szukaj nowych polskojęzycznych postów kupujących w Polsce dla marki "${brand}", z ostatnich 72 godzin przed ${new Date(now).toISOString()}. Najpierw site:facebook.com/groups, następnie Reddit, X, Bluesky i polskie fora motoryzacyjne. Uwzględnij modele tej marki, zakup nowego auta, dostępność od ręki, raty, leasing i floty. Zweryfikuj treść, wyraźną intencję zakupu i datę na oryginalnym, publicznym poście. Odrzuć reklamy, rozważania o używanych autach, dyskusje i wpisy bez daty. Nie podawaj telefonów, e-maili ani tożsamości autorów. Dla każdego trafienia podaj w osobnej linii obiekt JSON z polami url, publishedAt (ISO 8601), model, budget, location, need. Bez numerowania. Podaj cytowanie do tego samego oryginalnego linku w oddzielnej linii. Maksymalnie 10 wyników.${extraTerms}`);
+    const answer = await search(`
+Szukaj polskojęzycznych zapytań kupujących w Polsce dla marki "${brand}", opublikowanych w ciągu 72 godzin przed ${new Date(now).toISOString()}.
+Zacznij od publicznie indeksowanych grup Facebooka (site:facebook.com/groups), następnie sprawdź komentarze pod postami grup i publicznych stron Facebooka. Szukaj też fraz zakupowych w komentarzach, np. "poproszę o ofertę", "szukam leasingu", "macie od ręki?", "ile wynosi rata?". Spróbuj wyszukiwań łączących nazwę marki lub modelu z tymi frazami i identyfikatorem comment_id. Model może wynikać z tematu posta, jeśli komentarz jednoznacznie dotyczy tego modelu. Następnie sprawdź Reddit, X, Bluesky i polskie fora motoryzacyjne.
+Przyjmuj tylko publiczne treści o wyraźnej intencji zakupu nowego auta, dostępności od ręki, ratach, leasingu lub zakupie flotowym. Zweryfikuj treść i datę na oryginalnym źródle. Dla komentarza sprawdź datę samego komentarza i wymagaj oryginalnego bezpośredniego linku z comment_id lub reply_comment_id. Sam link do posta nie wystarcza do zgłoszenia komentarza. Nie zgaduj linków ani dat. Dwa niezależne zapytania pod jednym postem traktuj osobno. Odrzuć reklamy, auta używane, ogólne dyskusje i treści bez potwierdzonej daty.
+Nie podawaj telefonów, e-maili ani tożsamości autorów. Dla każdego trafienia podaj w osobnej linii obiekt JSON z polami url, kind (post albo comment), publishedAt (ISO 8601), model, budget, location, need. Bez numerowania. Podaj cytowanie do tego samego oryginalnego linku w oddzielnej linii. Maksymalnie 10 wyników.${extraTerms}`);
     const save = db.prepare('INSERT OR IGNORE INTO social_leads(brand,url,published_at,details) VALUES (?,?,?,?)');
     for (const lead of parseSocialLeads(answer,now)) save.run(brand,lead.url,lead.publishedAt,JSON.stringify(lead.details));
     db.prepare('UPDATE social_lead_scans SET checked_at=? WHERE brand=?').run(new Date(now).toISOString(),brand);
