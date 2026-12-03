@@ -174,7 +174,7 @@ async function buildDailyBriefing(db,{today,sellers,salons,scope,params,sellerTa
       });
       const forecast=briefingSalesIndexes.map((i,slot)=>remaining&&!archived&&manual[slot]!=null
         ?Math.max(0,manual[slot]-Math.max(0,actuals[i]-baseline[slot])):automaticForecast[slot]);
-      return [{id,name,archived,editable,ownForecast:!archived&&id===managerId,workday,todayGoals,defaultTodayGoals,correction,dayOff,pendingToday,
+      return [{id,name,archived,editable,draftDays:current.filter(row=>row.draft).length,ownForecast:!archived&&id===managerId,workday,todayGoals,defaultTodayGoals,correction,dayOff,pendingToday,
         signoff:{previousReady,planVersion,accepted,completionVersion,completed},
         remainingPlan:editable?briefingRemainingPlan(sales,past,days,today,todayGoals):[],
         review:{day:previousDay,version:reviewVersion,status:previousStatus,absenceRequest:pendingPrevious?{kind:pendingPrevious.kind,reason:pendingPrevious.reason}:null,actual:['recorded','draft'].includes(previousStatus)?previousActual:null,goals:previousGoals,
