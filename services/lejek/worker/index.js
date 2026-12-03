@@ -820,7 +820,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const lastDay=rankingEnd>=today.slice(0,7)?today:rankingEnd+'-31';
       const loadRankedSellers=async(salon,group)=>{
         const candidates=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
-          WHERE ${accountRole('a','seller')}
+          WHERE ${accountRole('a','seller')} AND NOT ${accountRole('a','manager')}
           AND NOT EXISTS (SELECT 1 FROM archived_users WHERE email=a.email)
           AND (a.salon=? OR a.salon IN (SELECT salon FROM dealer_group_salons WHERE group_name=?))`,salon,group);
         const entries=new Map(candidates.map(seller=>[seller.id,{...seller,counts:[0,0,0,0]}]));
