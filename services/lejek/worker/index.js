@@ -820,7 +820,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const lastDay=rankingEnd>=today.slice(0,7)?today:rankingEnd+'-31';
       const loadRankedSellers=async(salon,group)=>{
         const candidates=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
-          WHERE ${accountRole('a','seller')} AND ${eligibleForPlans('a')}
+          WHERE ${accountRole('a','seller')}
           AND NOT EXISTS (SELECT 1 FROM archived_users WHERE email=a.email)
           AND (a.salon=? OR a.salon IN (SELECT salon FROM dealer_group_salons WHERE group_name=?))`,salon,group);
         const entries=new Map(candidates.map(seller=>[seller.id,{...seller,counts:[0,0,0,0]}]));
@@ -830,7 +830,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
           const {counts}=entries.get(row.person);
           salesCounts(JSON.parse(row.counters)).forEach((count,index)=>{counts[index]+=count;});
         }
-        return [...entries.values()].filter(row=>row.counts.some(count=>count>0))
+        return [...entries.values()]
           .sort((a,b)=>compareSalesCounts(a,b)||(a.name??'').localeCompare(b.name??'','pl')||a.id-b.id);
       };
       const standings=rows=>{
@@ -854,7 +854,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
           salon:positionIn(salonRanks,user.id),
           group:positionIn(groupRanks,user.id),
           groupName:groupName??null,
-          podium:(groupRanks??salonRanks).filter(row=>row.place<=3).map(row=>({
+          podium:(groupRanks??salonRanks).filter(row=>row.place<=3&&row.counts.some(count=>count>0)).map(row=>({
             place:row.place, name:row.name?.trim().split(/\s+/)[0]||'Handlowiec',
             salon:row.salon, self:row.id===user.id
           }))

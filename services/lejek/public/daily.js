@@ -1988,7 +1988,7 @@ function renderManagerDashboard(view,detailOnly=false) {
         const evaluation=document.createElement('span');
         evaluation.className='team-evaluation';
         const place=reportElement('span',position
-          ?'Ranking '+ranking.scope+' · '+position.place+' / '+position.total
+          ?'Ranking '+ranking.scope+' · '+position.place+'. miejsce z '+position.total
           :'Ranking '+(ranking?.scope??'salonu')+' · brak miejsca');
         const rating=document.createElement('span');
         rating.className='team-rating';
