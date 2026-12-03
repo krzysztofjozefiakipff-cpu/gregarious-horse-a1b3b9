@@ -17,12 +17,16 @@
 <body><main>
   <a id="back" href="/daily.html#wiecej">Wróć do panelu</a>
   <h1>Zapytania z internetu</h1>
+  <button id="search" type="button" disabled>Szukaj teraz</button>
+  <p id="search-status" role="status"></p>
   <p id="status" role="status">Wczytywanie…</p>
   <form id="assignment" hidden>
     <label for="person">Handlowiec</label><select id="person"></select>
     <label for="brands">Marki oddzielone przecinkiem</label>
     <input id="brands" placeholder="OMODA, JAECOO" maxlength="410">
-    <button>Zapisz marki</button>
+    <label for="phrases">Dodatkowe frazy, oddzielone przecinkiem</label>
+    <input id="phrases" placeholder="szukam leasingu, finansowanie, poproszę o ofertę" maxlength="1230">
+    <button>Zapisz ustawienia</button>
   </form>
   <section id="items" aria-label="Zapytania"></section>
 </main></body>

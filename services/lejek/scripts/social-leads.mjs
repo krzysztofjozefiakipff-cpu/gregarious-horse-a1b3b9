@@ -1,4 +1,4 @@
-const threeHours = 3 * 60 * 60 * 1000;
+const hour = 60 * 60 * 1000;
 const canonicalPost = value => {
   try {
     const url = new URL(value);
@@ -32,7 +32,7 @@ export function parseSocialLeads(answer, now) {
       const row = JSON.parse(line);
       const url = canonicalPost(row.url);
       const date = Date.parse(row.publishedAt);
-      if (!url || !cited.has(url) || !Number.isFinite(date) || date > now || date < now - 24 * threeHours) continue;
+      if (!url || !cited.has(url) || !Number.isFinite(date) || date > now || date < now - 72 * hour) continue;
       const clean = value => typeof value === 'string' ? value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'').replace(/(?:\+?\d[ ().-]*){9,}/g,'').trim().slice(0,320) : '';
       const details = Object.fromEntries(['model','budget','location','need'].map(key => [key,clean(row[key])]));
       if (details.need) leads.set(url,{url,publishedAt:new Date(date).toISOString(),details});
@@ -50,10 +50,18 @@ export async function scanSocialLeads(db, search, now = Date.now()) {
   if (!due) return;
   const {brand} = due;
   const claim = db.prepare(`INSERT INTO social_lead_scans(brand,next_at) VALUES (?,?)
-    ON CONFLICT(brand) DO UPDATE SET next_at=excluded.next_at WHERE next_at<=?`).run(brand,now+threeHours,now);
+    ON CONFLICT(brand) DO UPDATE SET next_at=excluded.next_at WHERE next_at<=?`).run(brand,now+hour,now);
   if (!claim.changes) return;
   try {
-    const answer = await search(`Szukaj nowych polskojęzycznych postów kupujących w Polsce dla marki "${brand}", z ostatnich 72 godzin przed ${new Date(now).toISOString()}. Najpierw site:facebook.com/groups, następnie Reddit, X, Bluesky i polskie fora motoryzacyjne. Uwzględnij modele tej marki, zakup nowego auta, dostępność od ręki, raty, leasing i floty. Zweryfikuj treść, wyraźną intencję zakupu i datę na oryginalnym, publicznym poście. Odrzuć reklamy, rozważania o używanych autach, dyskusje i wpisy bez daty. Nie podawaj telefonów, e-maili ani tożsamości autorów. Dla każdego trafienia podaj w osobnej linii obiekt JSON z polami url, publishedAt (ISO 8601), model, budget, location, need. Bez numerowania. Podaj cytowanie do tego samego oryginalnego linku w oddzielnej linii. Maksymalnie 10 wyników.`);
+    const phrases = db.prepare(`SELECT p.phrase FROM social_lead_phrases p
+      JOIN social_lead_brands b ON b.person=p.person
+      JOIN accounts a ON a.id=p.person
+      WHERE b.brand=? AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)
+      GROUP BY p.phrase ORDER BY count(*) DESC,p.phrase LIMIT 30`).all(brand).map(row=>row.phrase);
+    const extraTerms = phrases.length
+      ? ' Użyj także tych dodatkowych fraz jako alternatywnych haseł w połączeniu z marką lub modelem: '+JSON.stringify(phrases)+'.'
+      : '';
+    const answer = await search(`Szukaj nowych polskojęzycznych postów kupujących w Polsce dla marki "${brand}", z ostatnich 72 godzin przed ${new Date(now).toISOString()}. Najpierw site:facebook.com/groups, następnie Reddit, X, Bluesky i polskie fora motoryzacyjne. Uwzględnij modele tej marki, zakup nowego auta, dostępność od ręki, raty, leasing i floty. Zweryfikuj treść, wyraźną intencję zakupu i datę na oryginalnym, publicznym poście. Odrzuć reklamy, rozważania o używanych autach, dyskusje i wpisy bez daty. Nie podawaj telefonów, e-maili ani tożsamości autorów. Dla każdego trafienia podaj w osobnej linii obiekt JSON z polami url, publishedAt (ISO 8601), model, budget, location, need. Bez numerowania. Podaj cytowanie do tego samego oryginalnego linku w oddzielnej linii. Maksymalnie 10 wyników.${extraTerms}`);
     const save = db.prepare('INSERT OR IGNORE INTO social_leads(brand,url,published_at,details) VALUES (?,?,?,?)');
     for (const lead of parseSocialLeads(answer,now)) save.run(brand,lead.url,lead.publishedAt,JSON.stringify(lead.details));
     db.prepare('UPDATE social_lead_scans SET checked_at=? WHERE brand=?').run(new Date(now).toISOString(),brand);

@@ -409,8 +409,30 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     :user.role==='manager'?await list(db,'SELECT ? AS salon UNION SELECT salon FROM manager_salons WHERE manager=? ORDER BY salon',...params)
     :[{salon:user.salon}];
   const managedSalons=new Set(salons.map(({salon})=>salon));
-  if (path==='/api/social-leads') {
+  if (path==='/api/social-leads'||path==='/api/social-leads/search') {
     if (!['seller','manager'].includes(role)) return json({error:'Brak dostępu do zapytań.'},403);
+    if (path.endsWith('/search')) {
+      if (preview||request.method!=='POST'||request.headers.get('Origin')!==url.origin||
+          request.headers.get('Content-Type')?.split(';')[0]!=='application/json') {
+        return json({error:'Nieprawidłowe żądanie.'},403);
+      }
+      if (!env.webAssist) return json({error:'Wyszukiwanie jest chwilowo niedostępne.'},503);
+      const brandScope=role==='seller'
+        ? await list(db,'SELECT brand FROM social_lead_brands WHERE person=?',user.id)
+        : await list(db,`SELECT DISTINCT b.brand FROM social_lead_brands b JOIN accounts a ON a.id=b.person
+          WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
+          AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)`,JSON.stringify([...managedSalons]));
+      if (!brandScope.length) return json({error:'Najpierw przypisz marki do wyszukiwania.'},400);
+      const now=Date.now();
+      const lastMinute=new Date(now-60000).toISOString();
+      const queued=await db.batch(brandScope.map(({brand})=>db.prepare(`
+        INSERT INTO social_lead_scans(brand,next_at) VALUES (?,?)
+        ON CONFLICT(brand) DO UPDATE SET next_at=excluded.next_at
+        WHERE next_at>excluded.next_at AND (checked_at IS NULL OR checked_at<?)
+          AND next_at NOT BETWEEN excluded.next_at+3540000 AND excluded.next_at+3600000
+      `).bind(brand,now,lastMinute)));
+      return json({queued:queued.some(result=>result.meta.changes>0)},202);
+    }
     const personalLeads=async()=>{
       const brands=await list(db,`SELECT b.brand,s.checked_at FROM social_lead_brands b
         LEFT JOIN social_lead_scans s USING(brand) WHERE b.person=? ORDER BY b.brand`,user.id);
@@ -428,8 +450,13 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     if (request.method==='GET') {
       const assignments=await list(db,`SELECT person,brand FROM social_lead_brands
         WHERE person IN (SELECT value FROM json_each(?)) ORDER BY brand`,JSON.stringify(team.map(row=>row.id)));
+      const phrases=await list(db,`SELECT person,phrase FROM social_lead_phrases
+        WHERE person IN (SELECT value FROM json_each(?)) ORDER BY phrase`,JSON.stringify(team.map(row=>row.id)));
       const own=roles.includes('seller')?await personalLeads():null;
-      return json({role,own,team:team.map(person=>({...person,brands:assignments.filter(row=>row.person===person.id).map(row=>row.brand)}))});
+      return json({role,own,team:team.map(person=>({...person,
+        brands:assignments.filter(row=>row.person===person.id).map(row=>row.brand),
+        phrases:phrases.filter(row=>row.person===person.id).map(row=>row.phrase)
+      }))});
     }
     if (preview||request.method!=='POST'||request.headers.get('Origin')!==url.origin||
         request.headers.get('Content-Type')?.split(';')[0]!=='application/json') {
@@ -441,9 +468,18 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       return json({error:'Wybierz handlowca i podaj do 10 nazw marek.'},400);
     }
     const brands=[...new Set(form.brands.map(brand=>brand.trim().toUpperCase()))];
+    if (form.phrases!==undefined&&(!Array.isArray(form.phrases)||form.phrases.length>15||
+        form.phrases.some(phrase=>typeof phrase!=='string'||!/^\p{L}[\p{L}\p{N} &%+.\/-]{1,79}$/u.test(phrase.trim())))) {
+      return json({error:'Wpisz do 15 krótkich fraz oddzielonych przecinkami.'},400);
+    }
+    const phrases=form.phrases?.map(phrase=>phrase.trim().toLocaleLowerCase('pl-PL'));
     await db.batch([
       db.prepare('DELETE FROM social_lead_brands WHERE person=?').bind(form.person),
-      ...brands.map(brand=>db.prepare('INSERT INTO social_lead_brands(person,brand) VALUES (?,?)').bind(form.person,brand))
+      ...brands.map(brand=>db.prepare('INSERT INTO social_lead_brands(person,brand) VALUES (?,?)').bind(form.person,brand)),
+      ...(phrases?[
+        db.prepare('DELETE FROM social_lead_phrases WHERE person=?').bind(form.person),
+        ...[...new Set(phrases)].map(phrase=>db.prepare('INSERT INTO social_lead_phrases(person,phrase) VALUES (?,?)').bind(form.person,phrase))
+      ]:[])
     ]);
     return json({ok:true});
   }
