@@ -266,6 +266,19 @@ def monthly_overview(salons):
     story = [report_tiles(values)]
     if partial_targets:
         story.append(p('* Łączny plan obejmuje tylko salony z ustalonym celem dla danego wskaźnika.', 'hint'))
+    progress = []
+    for index in SALES:
+        goals = [salon['targets'][index] for salon in salons]
+        if all(goal is not None for goal in goals) and sum(goals) > 0:
+            actual = sum(salon['totals'][index] for salon in salons)
+            target = sum(goals)
+            progress.append((SALES_LABELS[index], actual / target, percent(actual, target)))
+    if progress:
+        story.extend([
+            p('Realizacja planu grupy', 'section'),
+            p('Pionowa kreska oznacza 100% planu. Wykres obejmuje wskaźniki z planem dla każdego salonu.', 'hint'),
+            bars(progress, max(1.05, *(row[1] for row in progress)), goal_marker=True),
+        ])
     return story + [
         p('Wyniki według salonów', 'section'),
         table(['Salon (wynik / plan)', *SALES_LABELS.values()], rows,
@@ -333,8 +346,18 @@ def marketing_report(salon, benchmarks):
                                    p(row['advice']), p(details, 'hint')]))
     if not salon['recommendations']:
         story.append(p('Brak źródeł, dla których dane i plan wskazują zmianę dopływu lub obsługi.'))
+    conversions = source_conversion_rows(salon)
+    by_volume = sorted((row for row in conversions if row[1]), key=lambda row: -row[1])[:6]
+    if by_volume:
+        comparison = [(name, orders / leads, f'{percent(orders, leads)} · {orders}/{leads}')
+                      for name, leads, orders in by_volume]
+        story.extend([
+            p('Zamówienia na lead według źródła', 'section'),
+            p('Do sześciu źródeł z największą liczbą leadów. Przy każdym słupku podano zamówienia i leady.', 'hint'),
+            bars(comparison, max(.01, *(row[1] for row in comparison))),
+        ])
     story.extend([p('Konwersja według źródła', 'section'),
-                  source_conversion_table(source_conversion_rows(salon), header_color=PLUM)])
+                  source_conversion_table(conversions, header_color=PLUM)])
     active = [(SOURCES[i], source) for i, source in enumerate(salon['sources']) if any(source['stages'])]
     if active:
         story.extend([p('Etapy lejka według źródła', 'section'),
@@ -556,8 +579,20 @@ def render(report, output):
         else:
             story.extend(monthly_report(salon))
     if report.get('conclusions'):
-        story.extend([PageBreak(), p('Wnioski', 'section'), p('Analiza Liska', 'hint')])
-        story.extend(p(line) for line in report['conclusions'].splitlines() if line.strip())
+        story.extend([PageBreak(), p('Wnioski', 'section')])
+        if report.get('conclusionsAI', True):
+            story.append(p('Analiza Liska', 'hint'))
+        conclusions = [[p(line, 'instruction')] for line in report['conclusions'].splitlines() if line.strip()]
+        cards = LongTable(conclusions, colWidths=[WIDTH], splitInRow=1)
+        cards.setStyle(TableStyle([
+            ('ROWBACKGROUNDS', (0, 0), (-1, -1), [LIGHT, colors.white]),
+            ('LINEBEFORE', (0, 0), (0, -1), 2, PLUM),
+            ('LEFTPADDING', (0, 0), (-1, -1), 13),
+            ('RIGHTPADDING', (0, 0), (-1, -1), 13),
+            ('TOPPADDING', (0, 0), (-1, -1), 9),
+            ('BOTTOMPADDING', (0, 0), (-1, -1), 7),
+        ]))
+        story.append(cards)
     doc.build(story, onFirstPage=header_footer, onLaterPages=header_footer)
 
 
