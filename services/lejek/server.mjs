@@ -97,13 +97,16 @@ const identity=localIdentity(database,DB);
 const cookie='__Host-lejek';
 const cookieOptions='; Path=/; HttpOnly; Secure; SameSite=Strict';
 const sessionCookie=(token,maxAge)=>cookie+'='+token+cookieOptions+'; Max-Age='+maxAge;
+const feedback='<link rel="stylesheet" href="/control-feedback.css"><script defer src="/control-feedback.js"></script>';
 const publicPages = new Map([
-  ['/', ['text/html', readFileSync('public/home.html', 'utf8')]],
+  ['/', ['text/html', readFileSync('public/home.html', 'utf8').replace('</head>',feedback+'</head>')]],
   ['/home.css', ['text/css', readFileSync('public/home.css', 'utf8')]],
   ['/showroom-jaecoo-8.webp', ['image/webp', readFileSync('public/showroom-jaecoo-8.webp')]],
   ['/fox-mascot.webp', ['image/webp', readFileSync('public/fox-mascot.webp')]],
   ['/favicon.ico', ['image/x-icon', readFileSync('public/favicon.ico')]],
   ['/favicon.svg', ['image/svg+xml', readFileSync('public/favicon.svg')]],
+  ['/control-feedback.css', ['text/css', readFileSync('public/control-feedback.css', 'utf8')]],
+  ['/control-feedback.js', ['application/javascript', readFileSync('public/control-feedback.js', 'utf8')]],
   ['/theme.css', ['text/css', readFileSync('public/theme.css', 'utf8')]]
 ]);
 const loginPage = `<!doctype html>
@@ -115,6 +118,7 @@ const loginPage = `<!doctype html>
   <title>AUTH_TITLE</title>
   <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48"><link rel="icon" href="/favicon.svg" type="image/svg+xml" sizes="any">
   <link rel="stylesheet" href="/theme.css">
+  ${feedback}
   <style>
     body { min-height: 100dvh; display: flow-root; background: linear-gradient(160deg, var(--accent-ink), var(--primary)); }
     .login { width: min(100%, 480px); margin: clamp(24px, 10vh, 96px) auto; padding: 0 16px; }
@@ -184,7 +188,7 @@ function loginForm(csrf,message='',status=200,path='/login',token='') {
   return reply(page,status,{
     'Content-Type':'text/html; charset=utf-8',
     'Set-Cookie':loginCsrfCookie+'='+csrf+cookieOptions+'; Max-Age=1800',
-    'Content-Security-Policy':"default-src 'none'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
+    'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'"
   });
 }
 function sendReset(email,token) {

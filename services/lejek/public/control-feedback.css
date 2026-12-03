@@ -1,0 +1,14 @@
+:where(button, input[type="button"], input[type="submit"], a[href], summary, [role="button"], [role="tab"], label:has(> input:is([type="checkbox"], [type="radio"]))) {
+  -webkit-tap-highlight-color: #b75d3940;
+}
+
+:is(button, input[type="button"], input[type="submit"], a[href], summary, [role="button"], [role="tab"]):not(:disabled, [aria-disabled="true"]):active,
+[data-control-pressed] {
+  filter: brightness(.84);
+  outline: 2px solid #b75d39;
+  outline-offset: -2px;
+}
+
+[data-control-pressed]:focus-visible {
+  outline-offset: 2px;
+}
