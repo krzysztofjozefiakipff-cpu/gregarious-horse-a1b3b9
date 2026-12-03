@@ -293,6 +293,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
   const url = new URL(request.url);
   const path = url.pathname;
   const sellerToolPage=path.startsWith('/narzedzia/')&&path.endsWith('.html');
+  const socialLeadsPage=path==='/narzedzia/leady-social.html';
   const managementPage=path==='/zarzadzanie.html';
   if (path==='/index.html'&&request.method==='GET') {
     return new Response(null,{status:303,headers:{...headers,Location:'/daily.html'}});
@@ -331,6 +332,11 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
   const activeDepartmentGroups=[...new Set(activeDepartments.map(assignment=>assignment.groupName))];
   const activeDepartmentSalons=[...new Set(activeDepartments.map(assignment=>assignment.salon).filter(Boolean))];
   const departmentAdministration=isDepartmentRole(activeRole)&&activeRole.endsWith('_manager');
+  const socialLeadAccess=(socialLeadsPage||path==='/api/social-leads'||path==='/api/daily')&&!preview&&Boolean(assigned?.id)&&(
+    role==='manager'||(role==='seller'&&await db.prepare(
+      'SELECT 1 FROM social_lead_access WHERE person=? AND salon=?').bind(assigned.id,assigned.salon).first())
+  );
+  if (socialLeadsPage&&!socialLeadAccess) return json({error:'Kierownik salonu przyznaje dostęp do leadów.'},403);
   if (sellerToolPage) return serveAsset(path,request.method);
   if (managementPage) {
     if (role==='staff') return new Response(null,{status:303,headers:{...headers,Location:'/z-zycia-salonu.html'}});
@@ -391,6 +397,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     AND NOT EXISTS (SELECT 1 FROM dealer_group_heads h WHERE h.email=${table}.email)
     AND NOT EXISTS (SELECT 1 FROM account_roles ar WHERE ar.person=${table}.id AND ar.role='group'))`;
   const members=accountRole('accounts','seller');
+  if (path==='/api/social-leads') return handleSocialLeads(request,url,db,user,socialLeadAccess,members);
   const managers=accountRole('accounts','manager');
   const groupSalon='salon IN (SELECT salon FROM dealer_group_salons WHERE group_name=?)';
   const filters={admin:'',group:' AND '+groupSalon,manager:' AND (salon=? OR salon IN (SELECT salon FROM manager_salons WHERE manager=?))',seller:' AND id=?',staff:' AND id=?'};
@@ -936,7 +943,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
         WHERE p.status='approved' AND ${lifePostAudience}
         ORDER BY p.published_day DESC,p.id DESC LIMIT 1`).bind('salon',user.salon).first():null;
       const departments=user.role==='group'?await list(db,'SELECT department,type,name,manager,salon FROM communication_departments WHERE group_name=? ORDER BY name,salon',user.group):[];
-      return json({signedInAs,previewUser,users,roles,departments,accountHeader,salonLifeHeadline:salonLife?.title??null,managerAssignments,groupBrand,tasksRead,role:user.role,dealerGroup:user.role==='group'?user.group:null,sellers,plans,reviewPlans,funnelPlans,sourcePlans,daily,teamDay,previousDaily,personal,dailyGoalCorrection:correction?JSON.parse(correction.goals):null,dailyGoalPlan,availableMonths:availableMonths.map(row=>row.month),calendar:calendar.filter(row=>!polishHoliday(row.day)),absenceAdjustments,brand:personal?brand:null,salons,groups,ranking,teamRanking,approvals:approvals.filter(row=>!polishHoliday(row.day)),cause,sidebarMode,meme,memeVotes,memeStories,giphy,giphyAvailable:Boolean(env.GIPHY_API_KEY),lesson,salon:user.salon??null,today});
+      return json({socialLeadAccess,signedInAs,previewUser,users,roles,departments,accountHeader,salonLifeHeadline:salonLife?.title??null,managerAssignments,groupBrand,tasksRead,role:user.role,dealerGroup:user.role==='group'?user.group:null,sellers,plans,reviewPlans,funnelPlans,sourcePlans,daily,teamDay,previousDaily,personal,dailyGoalCorrection:correction?JSON.parse(correction.goals):null,dailyGoalPlan,availableMonths:availableMonths.map(row=>row.month),calendar:calendar.filter(row=>!polishHoliday(row.day)),absenceAdjustments,brand:personal?brand:null,salons,groups,ranking,teamRanking,approvals:approvals.filter(row=>!polishHoliday(row.day)),cause,sidebarMode,meme,memeVotes,memeStories,giphy,giphyAvailable:Boolean(env.GIPHY_API_KEY),lesson,salon:user.salon??null,today});
     }
     const [results,plans,accounts]=await Promise.all([
       list(db,'SELECT person,month,source,counters FROM results WHERE month IN ('+placeholders+') AND '+scope+' AND '+includedResult('results','results.month'),...months,...params),

@@ -9,6 +9,7 @@ import {join} from 'node:path';
 import {promisify} from 'node:util';
 import {DatabaseSync} from 'node:sqlite';
 import {extractLessonText} from './scripts/lesson-text.mjs';
+import {scanSocialLeads} from './scripts/social-leads.mjs';
 import {localIdentity, sharedAdmin} from './identity.mjs';
 import worker from './dist/server/index.js';
 
@@ -17,7 +18,7 @@ const allowedHosts = new Set(['lejek.carvamo.com', 'biegwyzej.pl', 'www.biegwyze
 const accounts = 'http://carvamo-accounts-staging:8000';
 const database = new DatabaseSync(process.env.LEJEK_DB ?? '/data/lejek.sqlite');
 database.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-for (const file of ['0000_lejek','0001_daily','0002_bieg','0003_sidebar','0004_enable_meme','0005_meme_assignments','0006_meme_feedback','0007_giphy','0008_review_plans','0009_daily_lessons','0010_dealer_groups','0011_meme_votes','0012_manager_salons','0013_account_roles','0014_archived_users','0015_identity','0016_report_exclusions','0017_salon_plans','0018_plan_approvals','0019_source_plans','0020_password_resets','0021_daily_drafts','0022_lesson_packs','0023_work_calendar','0024_seller_source_profiles','0025_archive_report_periods','0026_direct_salon_plans','0027_salon_plan_change_requests','0029_user_contact_details','0031_dealer_group_brand','0032_management_reports','0033_daily_briefings','0034_briefing_result_corrections','0037_briefing_signoffs','0038_briefing_day_resolutions','0039_dealer_group_theme','0040_communication','0041_user_feedback']) {
+for (const file of ['0000_lejek','0001_daily','0002_bieg','0003_sidebar','0004_enable_meme','0005_meme_assignments','0006_meme_feedback','0007_giphy','0008_review_plans','0009_daily_lessons','0010_dealer_groups','0011_meme_votes','0012_manager_salons','0013_account_roles','0014_archived_users','0015_identity','0016_report_exclusions','0017_salon_plans','0018_plan_approvals','0019_source_plans','0020_password_resets','0021_daily_drafts','0022_lesson_packs','0023_work_calendar','0024_seller_source_profiles','0025_archive_report_periods','0026_direct_salon_plans','0027_salon_plan_change_requests','0029_user_contact_details','0031_dealer_group_brand','0032_management_reports','0033_daily_briefings','0034_briefing_result_corrections','0037_briefing_signoffs','0038_briefing_day_resolutions','0039_dealer_group_theme','0040_communication','0041_user_feedback','0046_social_leads']) {
   database.exec(readFileSync('drizzle/'+file+'.sql','utf8').replaceAll('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
 }
 if (!database.prepare("SELECT sql FROM sqlite_schema WHERE name='work_calendar'").get().sql.includes("'sick'")) {
@@ -512,6 +513,11 @@ async function generateReports() {
   finally { generatingReports=false; }
 }
 setInterval(generateReports,15000).unref();
+if (webAssist) {
+  const scan=()=>scanSocialLeads(database,webAssist).catch(()=>console.error('Bieg Wyżej: wyszukiwanie leadów nie powiodło się'));
+  setInterval(scan,60_000).unref();
+  void scan();
+}
 void generateReports();
 
 createServer(async (req,res)=>{

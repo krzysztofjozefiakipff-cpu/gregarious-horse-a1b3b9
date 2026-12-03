@@ -2803,7 +2803,7 @@ function renderMoreMenu(host,modules) {
   if (host.dataset.modules===signature) return;
   host.dataset.modules=signature;
   host.replaceChildren(...modules.map(([route,label,icon])=>{
-    const external=route===salonLifeModule[0];
+    const external=route===salonLifeModule[0]||route==='leady-social';
     const tools=route==='narzedzia'&&data.role!=='seller';
     const link=external?document.createElement('a'):mobileLink(route,label);
     if (tools) {
@@ -2811,7 +2811,7 @@ function renderMoreMenu(host,modules) {
       link.href='#narzedzia';
       link.onclick=event=>{event.preventDefault();openAccountTools();};
     }
-    if (external) link.href='/z-zycia-salonu.html?'+params;
+    if (external) link.href=(route==='leady-social'?'/narzedzia/leady-social.html':'/z-zycia-salonu.html')+'?'+params;
     const tile=document.createElement('span');
     tile.className='module-menu-icon';
     tile.innerHTML=panelIcon(icon);
@@ -2890,7 +2890,7 @@ function selectRoleFunction(routes) {
   $('#management-more').hidden=active!=='wiecej';
   if (active==='wiecej') {
     const modules=routes.map(route=>[route,...details(route).slice(0,2)]);
-    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],salonLifeModule]);
+    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],...(data.socialLeadAccess?[['leady-social','Leady z social mediów','target']]:[]),salonLifeModule]);
   }
   const buttons=$('#role-function-buttons');
   const select=$('#role-function-select');
@@ -2981,7 +2981,7 @@ function selectManagementView() {
     const modules=[...adminModules];
     if (!adminBackfill.hidden) modules.push(['zalegle-aktywnosci','Zaległe aktywności','clipboard']);
     if (adminPreviewBars.some(id=>!$('#'+id).hidden)) modules.push(['podglad-paneli','Podgląd paneli','eye']);
-    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],salonLifeModule]);
+    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],...(data.socialLeadAccess?[['leady-social','Leady z social mediów','target']]:[]),salonLifeModule]);
   }
   const toolsTitle=$('#admin-tools-title');
   if (route==='zalegle-aktywnosci'&&!adminBackfill.hidden) {
@@ -3531,7 +3531,7 @@ function selectSellerTab() {
   const requested=location.hash.slice(1);
   const links=[...document.querySelectorAll('[data-seller-tab]')];
   const active=requested==='lekcja'||links.some(link=>link.dataset.sellerTab===requested)?requested:'dzisiaj';
-  if (active==='wiecej') renderMoreMenu($('#seller-more-links'),sellerModules);
+  if (active==='wiecej') renderMoreMenu($('#seller-more-links'),data.socialLeadAccess?[...sellerModules,['leady-social','Leady z social mediów','target']]:sellerModules);
   const lesson=$('#daily-lesson');
   const lessonHost=active==='lekcja'?$('#seller-lesson'):$('.daily-inspiration');
   if (lesson.parentElement!==lessonHost) lessonHost.append(lesson);
