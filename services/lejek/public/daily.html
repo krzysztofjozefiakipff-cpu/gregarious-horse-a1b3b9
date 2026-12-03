@@ -1065,7 +1065,11 @@ details > summary, .mobile-entry-picker, :has(> details[data-scroll-to-card]) { 
 <label hidden><input type="checkbox" name="roles" value="carwash_manager" disabled> Kierownik myjni</label>
 </fieldset>
 <label id="user-group-label" hidden>Grupa dealerska <select name="dealerGroup"></select></label>
-<label id="user-salon-label" hidden>Salon <select name="salon"></select></label>
+<label id="user-salon-label" hidden><span id="user-salon-caption">Salon</span> <select name="salon"></select></label>
+<fieldset id="user-manager-salons" hidden disabled>
+  <legend>Dodatkowe salony kierownika</legend>
+  <div id="user-manager-salon-options" class="role-checks"></div>
+</fieldset>
 <p id="user-department" hidden></p>
 <label id="user-department-label" hidden>Myjnia <select name="department" disabled></select></label>
 <div class="user-actions">
