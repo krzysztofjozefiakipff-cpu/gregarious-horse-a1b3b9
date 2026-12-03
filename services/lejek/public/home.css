@@ -62,3 +62,5 @@ h3 { margin:0 0 .55rem; font-size:1.14rem; }
   .two-columns { grid-template-columns:1fr; }
   .preview { margin-inline:.55rem; }
 }
+
+.pricing-intro { max-width:42rem; margin:-.3rem 0 1.15rem; color:var(--muted); }
