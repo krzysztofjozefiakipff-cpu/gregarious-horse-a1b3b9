@@ -6,6 +6,10 @@ for (const file of readdirSync('public/narzedzia')) {
   const path='narzedzia/'+file;
   assets['/'+path]=readFileSync('public/'+path,'utf8');
 }
+const feedback='<link rel="stylesheet" href="/control-feedback.css"><script defer src="/control-feedback.js"></script>';
+for (const path of Object.keys(assets).filter(path=>path.endsWith('.html'))) {
+  assets[path]=assets[path].replace(/<\/head>/i,feedback+'</head>');
+}
 const mascot=readFileSync('public/fox-mascot.html','utf8').trim();
 const accountHeader=readFileSync('public/account-header.html','utf8').replaceAll('<!-- FOX_MASCOT -->',mascot);
 const todayMotto=readFileSync('public/today-motto.html','utf8').trim();
