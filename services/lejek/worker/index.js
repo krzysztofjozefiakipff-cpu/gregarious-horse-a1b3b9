@@ -1069,17 +1069,26 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const metrics=(values,indexes)=>Object.fromEntries(indexes.map((index,slot)=>
         [dailyActionMetrics[index][0],values[slot]]));
       const dailyIndexes=dailyActionMetrics.map((_,index)=>index);
-      facts={day:report.today,workday:person.workday,todayGoals:metrics(person.todayGoals,dailyIndexes),
+      facts={day:report.today,month,dniZeSzkicem:person.draftDays,workday:person.workday,todayGoals:metrics(person.todayGoals,dailyIndexes),
         remainingPlan:person.remainingPlan.map(({day,goals})=>({day,goals:metrics(goals,dailyIndexes)})),
-        actual:metrics(person.actual,briefingSalesIndexes),plan:metrics(person.plan,briefingSalesIndexes),
+        wyniki:briefingSalesIndexes.map((index,slot)=>({wskaźnik:dailyActionMetrics[index][0],
+          ...reportAnalysisMetric(person.actual[slot],person.plan[slot])})),
         sources:targets.map((row,i)=>({source:sourceLabels[i],target:[7,4,8,5,0].map(j=>row[j]),actual:sourceActuals[i]})),
         sourceMetrics:['Leady','Próby kontaktu','Spotkania','Jazdy próbne','Zamówienia']};
       instructions='Wyjaśnij cele na dziś i podaj maksymalnie trzy priorytety. Uwzględnij dzień wolny. Nie wskazuj konkretnego źródła leadów bez danych.';
     } else if (feature==='briefing'||feature==='chat'&&role==='manager'&&body.liveBriefing) {
       const report=await loadBriefing(localDay());
-      facts={day:report.today,salons:report.salons.filter(row=>!salon||row.salon===salon).map(row=>({
-        salon:row.salon,people:row.people.filter(person=>!person.archived).map(({name,review,todayGoals,workday,plan,actual,remainingPlan})=>({
-          name,workday,plan,actual,todayGoals,remainingPlan,lastWorkday:{day:review.day,status:review.status,actual:review.actual,goals:review.goals,bySource:review.rows}
+      const salons=report.salons.filter(row=>!salon||row.salon===salon);
+      const labels=dailyActionMetrics.map(([label])=>label);
+      const named=(values,indexes)=>values?.map((value,slot)=>({wskaźnik:labels[indexes[slot]],wartość:value}))??null;
+      const activityIndexes=labels.map((_,index)=>index);
+      facts={...reportAnalysisFacts({...report,type:'briefing',salons}),osoby:salons.map(row=>({
+        salon:row.salon,people:row.people.filter(person=>!person.archived).map(({name,review,todayGoals,workday,plan,actual,forecast})=>({
+          name,workday,wyniki:briefingSalesIndexes.map((index,slot)=>({
+            wskaźnik:labels[index],...reportAnalysisMetric(actual[slot],plan[slot]),prognozaPozostała:forecast[slot]
+          })),
+          celeNaDziś:named(todayGoals,activityIndexes),ostatniDzieńRoboczy:{day:review.day,status:review.status,
+            wykonano:named(review.actual,activityIndexes),cele:named(review.goals,activityIndexes)}
         }))
       }))};
       instructions='Przygotuj krótką odprawę według salonów, z pytaniami do rozmowy. Przy braku zapisu zaznacz brak danych. Jeśli podano pytanie, odpowiedz na nie.';
@@ -1094,17 +1103,15 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const response=await handle(new Request(target,{headers:request.headers}),env);
       if (!response.ok) return response;
       const report=await response.json();
-      const scopedSalons=data=>data.salons.filter(row=>!salon||row.salon===salon)
-        .map(({salon,totals,targets,expected,sources,recommendations})=>({salon,totals,targets,expected,sources,
-          recommendations:data.type==='marketing'?recommendations:undefined}));
-      facts={month:report.month,through:report.through,marketing:report.marketing,salons:scopedSalons(report)};
-      if (!isFox&&['monthly','marketing'].includes(report.type)) {
+      const scopedFacts=data=>reportAnalysisFacts({...data,salons:data.salons.filter(row=>!salon||row.salon===salon)});
+      facts=scopedFacts(report);
+      if (!isFox&&['monthly','marketing'].includes(report.type)&&report.through===calendarMonthDays(report.month).at(-1)) {
         const previousMonth=new Date(Date.parse(report.month+'-01')-86400000).toISOString().slice(0,7);
         target.searchParams.set('month',previousMonth);
         const previous=await handle(new Request(target,{headers:request.headers}),env);
-        if (previous.ok) facts.previous={month:previousMonth,salons:scopedSalons(await previous.json())};
+        if (previous.ok) facts.previous=scopedFacts(await previous.json());
       }
-      instructions='Porównaj dostępne salony i źródła. Podaj liczebność i etap spadku konwersji, jeśli są dane. Przy małej próbie unikaj mocnych wniosków. Wskaż priorytety marketingowe, jeśli uzasadniają je dane. Jeśli podano pytanie, odpowiedz na nie.';
+      instructions='Porównaj dostępne salony i źródła. Podaj liczebność i etap spadku konwersji, jeśli są dane. Przy mniej niż 20 leadach nie rekomenduj zwiększenia budżetu na podstawie samego wskaźnika. Jeśli podano pytanie, odpowiedz na nie.';
     }
     if (isFox) {
       const sections={
@@ -1122,7 +1129,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     const input={facts,salesLabels,goalLabels,sourceLabels,sourceDailyColumns:['Leady','Próby kontaktu','Spotkania','Spotkania odbyte (pole historyczne)','Jazdy próbne','Oferty','Follow-up','Zamówienia','Rejestracje','Opinie Google','Faktury'],question:isFox||feature==='chat'?question.trim():undefined};
     if (JSON.stringify(input).length>55000) return json({error:'Wybierz jeden salon, aby zawęzić analizę.'},422);
     try {
-      const text=await env.assist(instructions,input);
+      const text=await env.assist(instructions+' '+reportAnalysisRules,input);
       if (hasCyrillic(text)) throw new Error('Assistant answer contains Cyrillic');
       return json(interactive&&await env.moderate(text)?refused:{text});
     }
@@ -1975,7 +1982,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
   return json({error:'Brak uprawnień do tej operacji.'},403);
 }
 
-export default {reportClock,generateDailyReports,sourceLabels:foxSources,async fetch(request, env) {
+export default {reportClock,generateDailyReports,reportAnalysisFacts,reportAnalysisRules,sourceLabels:foxSources,async fetch(request, env) {
   try {return await handle(request,env);}
   catch (error) {console.error(error.message);return json({error:'Nie udało się obsłużyć żądania. Spróbuj ponownie.'},500);}
 }};

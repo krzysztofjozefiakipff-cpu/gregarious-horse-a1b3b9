@@ -269,9 +269,11 @@ async function buildManagementReport(db,{type,month,through,reportDay,sellers,sa
       const adjustment=adjustments[seller.id+'/'+month];
       const sellerPlan=byId.get(seller.id);
       const targets=reportSellerTargets(sellerPlan,adjustment);
-      const leave=new Set((absences.get(seller.id)??[]).filter(row=>row.status==='approved').map(row=>row.day));
-      const zero=new Set();
-      const pending=new Set((absences.get(seller.id)??[]).filter(row=>row.status==='pending').map(row=>row.day));
+      const calendarRows=absences.get(seller.id)??[];
+      const approvedDays=calendarRows.filter(row=>row.status==='approved');
+      const leave=new Set(approvedDays.filter(row=>row.kind!=='zero').map(row=>row.day));
+      const zero=new Set(approvedDays.filter(row=>row.kind==='zero').map(row=>row.day));
+      const pending=new Set(calendarRows.filter(row=>row.status==='pending').map(row=>row.day));
       for (const {day,kind} of exceptionsByPerson.get(seller.id)??[]) {
         if (kind==='zero') zero.add(day);
         if (kind==='leave'||kind==='training') leave.add(day);
@@ -331,10 +333,11 @@ async function buildManagementReport(db,{type,month,through,reportDay,sellers,sa
       const goals=people.map(person=>person.targets[index]).filter(value=>value!=null);
       return goals.length?goals.reduce((sum,value)=>sum+value,0):null;
     });
-    const summary={salon,totals,targets:salonTargets,people,sources,recommendations:[]};
+    const draftDays=people.reduce((sum,person)=>sum+(records.get(person.id)??[]).filter(row=>row.draft).length,0);
+    const summary={salon,totals,targets:salonTargets,people,sources,draftDays,recommendations:[]};
     if (marketing) return {salon,sources,recommendations:marketingAnalysis(sources,sourceGoals,
       nextBySalon.get(salon)?.team??[],closed)};
-    if (type==='monthly') return {salon,totals,targets:salonTargets,sources,
+    if (type==='monthly') return {salon,totals,targets:salonTargets,sources,draftDays,
       expected:reportSalonExpected(summary,days.length,elapsedThrough)};
     if (type==='daily') return completeDailySalon({...summary,dailyGoals},month,through,sourceGoals.map((source,index)=>({
       ...source,rate:Math.max(sourceAssumptions[index][0],source.leads?source.orders/source.leads:0)
@@ -368,4 +371,58 @@ async function generateDailyReports(db) {
   }
   if (failures) throw new Error('Nie udało się wygenerować '+failures+' raportów dziennych.');
   return day;
+}
+
+const reportAnalysisRules='Opieraj wnioski na nazwanych wskaźnikach. Wykonanie porównuj z celem do daty przy ocenie tempa, a z planem miesiąca przy ocenie realizacji całego planu. Null oznacza brak podstawy do oceny. Uwzględnij szkice oraz niepełne prognozy. Wskaźniki źródeł to proporcje zdarzeń w okresie, bez śledzenia tych samych klientów. Proporcja powyżej 100% wymaga sprawdzenia wpisów lub przesunięcia etapów między okresami. Porównując miesiące, uwzględnij daty końcowe i długość okresów. Benchmarki z USA mają inne definicje. Podaj konkretne działanie, odpowiedzialną rolę i miernik do sprawdzenia przy kolejnej odprawie lub raporcie. Oddziel obserwację od hipotezy do weryfikacji.';
+
+function reportAnalysisMetric(actual,plan,expected) {
+  return {wykonano:actual,planMiesiąca:plan??null,celDoDaty:expected==null?null:Math.ceil(expected-1e-9),
+    realizacjaPlanuProcent:plan>0?Math.round(100*actual/plan):null,
+    brakujeDoTempa:expected==null?null:reportPaceGap(expected,actual),
+    brakujeDoPlanu:plan==null?null:Math.max(0,plan-actual)};
+}
+
+function reportAnalysisFacts(report) {
+  const {type,month,through,today,reportDay,marketing}=report;
+  const labels=dailyActionMetrics.map(([label],index)=>index===0?'Leady':label);
+  const salons=report.salons.map(row=>{
+    if (type==='briefing') {
+      return {salon:row.salon,wyniki:briefingSalesIndexes.map((index,slot)=>({
+        wskaźnik:labels[index],...reportAnalysisMetric(row.actual[slot],row.plan[slot]),
+        prognozaPozostała:row.forecast[slot],
+        brakującePrognozy:row.missing[slot],
+        prognozaNaKoniec:row.forecast[slot]==null||row.missing[slot]?null:row.actual[slot]+row.forecast[slot]
+      })),dniZeSzkicem:row.people.reduce((sum,person)=>sum+(person.draftDays??0),0),
+      zatwierdzoneOdprawy:row.people.filter(person=>person.signoff.completed).length,
+      brakująceWpisy:row.people.filter(person=>person.review.status==='missing').length};
+    }
+    const sources=row.sources.flatMap(({leads,orders,stages},index)=>{
+      if (!leads&&!orders&&!stages?.some(Boolean)) return [];
+      return [{źródło:foxSources[index],leady:leads,zamówienia:orders,
+        zamówieniaNa100Leadów:leads?Math.round(1000*orders/leads)/10:null,
+        etapy:marketing&&stages?marketingStages.map(({label,numerator,denominator,frequency})=>({
+          etap:label,licznik:stages[numerator],mianownik:stages[denominator],
+          [frequency?'zdarzeniaNaJedno':'procent']:stages[denominator]
+            ?Math.round((frequency?100:1000)*stages[numerator]/stages[denominator])/(frequency?100:10):null
+        })):undefined}];
+    });
+    return {salon:row.salon,wyniki:row.totals?.map((actual,index)=>({
+      wskaźnik:labels[index],...reportAnalysisMetric(actual,row.targets?.[index],row.expected?.[index])
+    })),dniZeSzkicem:row.draftDays,sources,actions:row.actions?.slice(0,3),
+    recommendations:row.recommendations?.slice(0,3).map(({source,...item})=>({źródło:foxSources[source],...item}))};
+  });
+  const result={type,month,through:through??today,reportDay,marketing,salons,
+    podstawaWykonania:type==='marketing'||type==='daily'?'Zatwierdzone wpisy':'Zatwierdzone wpisy i uwzględnione szkice'};
+  if (salons.length>1&&salons.every(row=>row.wyniki)) {
+    result.grupa=salons[0].wyniki.map(({wskaźnik},index)=>{
+      const rows=salons.map(row=>row.wyniki[index]);
+      const sum=key=>rows.reduce((total,row)=>total+row[key],0);
+      const planned=rows.filter(row=>row.planMiesiąca!=null).length;
+      const expected=type==='briefing'?null:report.salons.map(row=>row.expected?.[index]);
+      return {wskaźnik,...reportAnalysisMetric(sum('wykonano'),planned===rows.length?sum('planMiesiąca'):null,
+        expected?.every(value=>value!=null)?expected.reduce((total,value)=>total+value,0):null),
+        salonyZPlanem:planned,liczbaSalonów:rows.length};
+    });
+  }
+  return result;
 }
