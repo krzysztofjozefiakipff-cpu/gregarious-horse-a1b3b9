@@ -924,11 +924,12 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
         ORDER BY a.name,a.id,m.salon`):[];
       const users=!canManage?[]:await list(db,`SELECT a.email,a.name,a.salon,h.group_name AS dealerGroup,
         COALESCE((SELECT group_concat(ar.role) FROM account_roles ar WHERE ar.person=a.id),CASE WHEN h.email IS NULL THEN a.role ELSE 'group' END) AS roles, EXISTS (SELECT 1 FROM archived_users WHERE email=a.email) AS archived,
-        contact.first_name AS firstName,contact.last_name AS lastName,contact.phone
+        contact.first_name AS firstName,contact.last_name AS lastName,contact.phone,
+        (SELECT json_group_array(ms.salon ORDER BY ms.salon) FROM manager_salons ms WHERE ms.manager=a.id) AS managerSalons
         FROM accounts a LEFT JOIN dealer_group_heads h ON h.email=a.email
         LEFT JOIN account_contact_details contact ON contact.person=a.id WHERE `+
         (owner?`a.role<>'admin'
-          UNION ALL SELECT h.email,h.email,'',h.group_name,'group',EXISTS (SELECT 1 FROM archived_users WHERE email=h.email),NULL,NULL,NULL FROM dealer_group_heads h
+          UNION ALL SELECT h.email,h.email,'',h.group_name,'group',EXISTS (SELECT 1 FROM archived_users WHERE email=h.email),NULL,NULL,NULL,'[]' FROM dealer_group_heads h
           WHERE NOT EXISTS (SELECT 1 FROM accounts a WHERE a.email=h.email)`:delegatedWhere)+
         ' ORDER BY 2,1',...(owner?[]:[email,...delegatedParams]));
       const salonLife=personal&&!period?await db.prepare(`SELECT p.title FROM salon_life_posts p
@@ -1666,6 +1667,16 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     if (createOnly&&(current||await db.prepare('SELECT 1 FROM dealer_group_heads WHERE email=?').bind(address).first()))
       return json({error:'Konto z tym adresem e-mail już istnieje.'},409);
     if (needsSalon&&!managedSalons.has(salon.trim())) return json({error:'Wybierz salon z listy dodanych salonów.'},400);
+    const requestedManagerSalons=body.managerSalons;
+    if (requestedManagerSalons!==undefined&&(!chosen.includes('manager')||
+        !['group','admin'].includes(user.role)||!Array.isArray(requestedManagerSalons)||
+        requestedManagerSalons.length>100||!requestedManagerSalons.every(textValid))) {
+      return json({error:'Sprawdź listę dodatkowych salonów kierownika.'},400);
+    }
+    const additionalSalons=requestedManagerSalons?.map(value=>value.trim());
+    if (additionalSalons?.some(value=>!managedSalons.has(value))) {
+      return json({error:'Dodatkowe salony wybierz ze swojej listy salonów.'},403);
+    }
     const group=wantsGroup?(user.role==='group'?user.group:(textValid(dealerGroup)?dealerGroup.trim():null)):null;
     if (wantsGroup&&(!group||!await db.prepare('SELECT 1 FROM dealer_groups WHERE name=?').bind(group).first()))
       return json({error:'Wybierz grupę dealerską.'},400);
@@ -1712,7 +1723,12 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       group?db.prepare('INSERT INTO dealer_group_heads VALUES (?,?)'+
         (createOnly?'':' ON CONFLICT(email) DO UPDATE SET group_name=excluded.group_name')).bind(address,group)
         :db.prepare('DELETE FROM dealer_group_heads WHERE email=?').bind(address),
-      ...(!chosen.includes('manager')&&current?[db.prepare('DELETE FROM manager_salons WHERE manager=?').bind(current.id)]:[]),
+      ...(!chosen.includes('manager')||additionalSalons?[
+        db.prepare('DELETE FROM manager_salons WHERE manager=(SELECT id FROM accounts WHERE email=?)').bind(address)
+      ]:[]),
+      ...(additionalSalons?[db.prepare(`INSERT INTO manager_salons(manager,salon)
+        SELECT a.id,extras.value FROM accounts a CROSS JOIN json_each(?) extras
+        WHERE a.email=? AND extras.value<>a.salon`).bind(JSON.stringify([...new Set(additionalSalons)]),address)]:[]),
       ...departmentStatements,
       ...credentials
     ]);

@@ -3105,7 +3105,7 @@ function renderUserSearch() {
   const phoneQuery=userSearchPhone.value.trim();
   const phone=normalizedPhone(phoneQuery);
   const matches=managedUsers.filter(user=>
-    (!salon||user.salon===salon)&&
+    (!salon||user.salon===salon||JSON.parse(user.managerSalons??'[]').includes(salon))&&
     (!surname||normalizedSurname(userSurname(user)).includes(surname))&&
     (!phoneQuery||Boolean(phone&&user.phone&&normalizedPhone(user.phone)===phone)));
   $('#user-search-status').textContent=matches.length?'Wyniki: '+matches.length
@@ -3126,7 +3126,7 @@ function renderUserSearch() {
       const name=document.createElement('strong');
       name.textContent=user.name;
       const details=document.createElement('small');
-      details.textContent=[user.salon||user.dealerGroup,user.phone,user.name!==user.email?user.email:''].filter(Boolean).join(' · ');
+      details.textContent=[[user.salon,...JSON.parse(user.managerSalons??'[]')].filter(Boolean).join(', ')||user.dealerGroup,user.phone,user.name!==user.email?user.email:''].filter(Boolean).join(' · ');
       label.append(name,details);
       result.append(label);
       if (!archived) {
@@ -3247,6 +3247,17 @@ function updateUserRoleFields() {
   userEditor.elements.dealerGroup.disabled=Boolean(fixedUserGroup);
   userEditor.elements.dealerGroup.required=group&&!fixedUserGroup;
   userEditor.elements.salon.required=salon;
+  const managerSalons=$('#user-manager-salons');
+  const multiSalon=userEditorRole==='group'&&roles.includes('manager');
+  const primary=userEditor.elements.salon.value;
+  $('#user-salon-caption').textContent=multiSalon?'Salon główny':'Salon';
+  managerSalons.hidden=managerSalons.disabled=!multiSalon||userEditor.elements.salon.options.length<3;
+  for (const input of managerSalons.querySelectorAll('input')) {
+    input.disabled=input.value===primary;
+    input.closest('label').hidden=input.disabled;
+    if (input.disabled) input.checked=false;
+  }
+
 }
 function loadUserEditor() {
   const editing=editingUsers();
@@ -3278,6 +3289,10 @@ function loadUserEditor() {
   userEditor.elements.password.value='';
   $('#user-invite-note').hidden=editing;
   userEditor.elements.salon.value=selected?.salon??'';
+  const assignedSalons=new Set(JSON.parse(selected?.managerSalons??'[]'));
+  for (const input of $('#user-manager-salon-options').querySelectorAll('input')) {
+    input.checked=assignedSalons.has(input.value);
+  }
   userEditor.elements.dealerGroup.value=selected?.dealerGroup??fixedUserGroup;
   userEditor.elements.department.value='';
   for (const input of userEditor.querySelectorAll('input[name="roles"]')) input.checked=Boolean(selected?.roles.split(',').includes(input.value));
@@ -3303,6 +3318,15 @@ function renderUserEditor(view) {
   const salonPicker=userEditor.elements.salon;
   salonPicker.replaceChildren(new Option(view.salons.length?'Wybierz salon':'Brak dodanych salonów',''),
     ...view.salons.map(({salon})=>new Option(salon,salon)));
+  $('#user-manager-salon-options').replaceChildren(...view.salons.map(({salon})=>{
+    const label=document.createElement('label');
+    const input=document.createElement('input');
+    input.type='checkbox';
+    input.name='managerSalons';
+    input.value=salon;
+    label.append(input,' '+salon);
+    return label;
+  }));
   const previousSalon=userSearchSalon.value;
   userSearchSalon.replaceChildren(new Option('Wszystkie dostępne salony',''),
     ...view.salons.map(({salon})=>new Option(salon,salon)));
@@ -3333,7 +3357,8 @@ userEditor.onsubmit=async event=>{
   button.disabled=true;
   try {
     const fields=Object.fromEntries(values);
-    const result=await api('/api/users',{...fields,roles,createOnly:!editing});
+    const managerSalons=userEditorRole==='group'&&roles.includes('manager')?values.getAll('managerSalons'):undefined;
+    const result=await api('/api/users',{...fields,roles,managerSalons,createOnly:!editing});
     if (editing) {
       const refreshed=await refresh().then(()=>true,()=>false);
       alert('Zapisano zmiany użytkownika.');
