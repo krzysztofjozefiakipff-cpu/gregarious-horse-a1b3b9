@@ -426,3 +426,77 @@ function reportAnalysisFacts(report) {
   }
   return result;
 }
+
+function summarizeReportWithoutAI(facts) {
+  const {salons,grupa,type,through}=facts;
+  const heading='Podsumowanie z danych raportu'+(through?' · stan na '+through:'');
+  if (!salons.length) return heading+'\nBrak danych dla wybranego zakresu.';
+  const lines=[heading+' · '+(salons.length===1?salons[0].salon:salons.length+' salonów')];
+  if (type==='marketing') {
+    const sources=new Map();
+    for (const salon of salons) for (const row of salon.sources) {
+      const current=sources.get(row.źródło)??{leads:0,orders:0};
+      current.leads+=row.leady;
+      current.orders+=row.zamówienia;
+      sources.set(row.źródło,current);
+    }
+    const leading=[...sources].filter(([,row])=>row.leads>0).sort((a,b)=>b[1].leads-a[1].leads).slice(0,3);
+    for (const [source,{leads,orders}] of leading) {
+      const percentage=new Intl.NumberFormat('pl-PL',{style:'percent',maximumFractionDigits:1}).format(orders/leads);
+      const note=orders>leads?' · sprawdź okres i przypisanie źródła':leads<20?' · mała próba':'';
+      lines.push(source+' · '+orders+' zamówień / '+leads+' leadów ('+percentage+')'+note);
+    }
+    if (!leading.length) lines.push('Brak zarejestrowanych leadów do porównania konwersji.');
+    lines.push('Największe źródła porównano według liczby leadów. Proporcje dotyczą zdarzeń z okresu.');
+    return lines.join('\n');
+  }
+  const metrics=(grupa??salons[0].wyniki??[]).slice(-4);
+  for (const row of metrics) {
+    const plan=row.planMiesiąca==null
+      ?(row.salonyZPlanem?' · plan obejmuje '+row.salonyZPlanem+' z '+row.liczbaSalonów+' salonów':' · brak planu')
+      :' / '+row.planMiesiąca+' planu';
+    const gap=row.brakujeDoTempa>0?' · do tempa brakuje '+row.brakujeDoTempa:'';
+    lines.push(row.wskaźnik+' · '+row.wykonano+plan+gap);
+  }
+  const draftDays=salons.reduce((sum,row)=>sum+(row.dniZeSzkicem??0),0);
+  if (draftDays) lines.push('Liczba uwzględnionych dni ze szkicem to '+draftDays+'.');
+  const priority=salons.flatMap(salon=>(salon.wyniki??[]).slice(-4)
+    .filter(row=>row.brakujeDoTempa>0).map(row=>({...row,salon:salon.salon})))
+    .sort((a,b)=>b.brakujeDoTempa-a.brakujeDoTempa)[0];
+  if (priority) {
+    lines.push('Do sprawdzenia na odprawie · '+priority.salon+', '+priority.wskaźnik.toLowerCase()+
+      ' · wynik '+priority.wykonano+', cel do daty '+priority.celDoDaty+'.');
+  }
+  return lines.join('\n');
+}
+
+
+async function answerReportAnalysis(analyze,prompt,input,onFailure) {
+  const {facts}=input;
+  if (analyze&&JSON.stringify(input).length<=55000) {
+    try {
+      const text=await analyze(prompt,input);
+      if (!text?.trim()||hasCyrillic(text)) throw new Error('Assistant output invalid');
+      return {text};
+    } catch (error) {
+      onFailure('analiza raportu',error);
+      // The API client already retries short-lived errors. Avoid competing for a full
+      // queue or retrying requests that require restored credentials or quota.
+      if (error.message==='Assistant busy'||/^AI HTTP (401|403|429)$/.test(error.message)) {
+        return {text:summarizeReportWithoutAI(facts)};
+      }
+    }
+  }
+  if (analyze&&facts.salons.length) {
+    const overview=summarizeReportWithoutAI(facts);
+    const compact={type:facts.type,month:facts.month,through:facts.through,overview};
+    try {
+      const text=await analyze(prompt+' Użyj krótkiego podsumowania i zaproponuj jedno konkretne działanie. Pomiń porównania, jeśli brakuje danych.',compact);
+      if (!text?.trim()||hasCyrillic(text)) throw new Error('Assistant output invalid');
+      return {text};
+    } catch (error) {
+      onFailure('skrócona analiza raportu',error);
+    }
+  }
+  return {text:summarizeReportWithoutAI(facts)};
+}

@@ -985,7 +985,9 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     const allowed=isFox||(feature==='today'?role==='seller':feature==='briefing'?role==='manager'
       :['report','chat'].includes(feature)&&managesSalonPlans);
     if (!allowed) return json({error:'Brak dostępu do tej funkcji asystenta.'},403);
-    if (!env.assist) return json({error:'Asystent AI nie jest jeszcze skonfigurowany.'},503);
+    const reportAnalysis=feature==='report';
+    const analyze=reportAnalysis?env.reportAssist:env.assist;
+    if (!analyze&&!reportAnalysis) return json({error:'Asystent AI nie jest jeszcze skonfigurowany.'},503);
     if (salon!==undefined&&typeof salon!=='string') return json({error:'Wybierz salon.'},400);
     if (salon&&!managedSalons.has(salon)) return json({error:'Brak dostępu do salonu.'},403);
     if ((isFox||feature==='chat')&&(typeof question!=='string'||!question.trim()||question.length>500))
@@ -1116,7 +1118,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const report=await response.json();
       const scopedFacts=data=>reportAnalysisFacts({...data,salons:data.salons.filter(row=>!salon||row.salon===salon)});
       facts=scopedFacts(report);
-      if (!isFox&&['monthly','marketing'].includes(report.type)&&report.through===calendarMonthDays(report.month).at(-1)) {
+      if (analyze&&!isFox&&['monthly','marketing'].includes(report.type)&&report.through===calendarMonthDays(report.month).at(-1)) {
         const previousMonth=new Date(Date.parse(report.month+'-01')-86400000).toISOString().slice(0,7);
         target.searchParams.set('month',previousMonth);
         const previous=await handle(new Request(target,{headers:request.headers}),env);
@@ -1138,10 +1140,15 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     const salesLabels=['Zamówienia','Faktury','Rejestracje','Opinie Google'];
     const goalLabels=dailyActionMetrics.map(([label])=>label);
     const input={facts,salesLabels,goalLabels,sourceLabels,sourceDailyColumns:['Leady','Próby kontaktu','Spotkania','Spotkania odbyte (pole historyczne)','Jazdy próbne','Oferty','Follow-up','Zamówienia','Rejestracje','Opinie Google','Faktury'],question:isFox||feature==='chat'?question.trim():undefined};
+    const prompt=instructions+' '+reportAnalysisRules;
+    if (reportAnalysis) {
+      return json(await answerReportAnalysis(analyze,prompt,input,
+        (phase,error)=>assistantFailure(phase,error)));
+    }
     if (JSON.stringify(input).length>55000) return json({error:'Wybierz jeden salon, aby zawęzić analizę.'},422);
     try {
-      const text=await env.assist(instructions+' '+reportAnalysisRules,input);
-      if (hasCyrillic(text)) throw new Error('Assistant answer contains Cyrillic');
+      const text=await analyze(prompt,input);
+      if (!text?.trim()||hasCyrillic(text)) throw new Error('Assistant output invalid');
       return json(interactive&&await env.moderate(text)?refused:{text});
     }
     catch (error) {return assistantFailure('odpowiedź',error);}

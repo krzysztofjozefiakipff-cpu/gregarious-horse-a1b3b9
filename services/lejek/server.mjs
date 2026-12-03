@@ -444,7 +444,7 @@ async function handle(request) {
   forwarded.set('oai-authenticated-user-email',account.email);
   forwarded.set('oai-authenticated-user-id',String(account.id));
   forwarded.set('x-lejek-verified-admin',account.role==='admin'?'1':'0');
-  const response=await worker.fetch(new Request(request,{headers:forwarded}),{DB,GIPHY_API_KEY,assist,transcribe,foxSpeech,webAssist,moderate,extractLessonText,passwordStatements:identity.passwordStatements,inviteReady,sendInvitation,sharedAdmin});
+  const response=await worker.fetch(new Request(request,{headers:forwarded}),{DB,GIPHY_API_KEY,assist,reportAssist,transcribe,foxSpeech,webAssist,moderate,extractLessonText,passwordStatements:identity.passwordStatements,inviteReady,sendInvitation,sharedAdmin});
   const url=new URL(request.url);
   if (response.ok&&request.method==='GET'&&['/api/management-reports','/api/daily-briefing'].includes(path)&&url.searchParams.get('format')==='pdf') {
     return downloadReportPdf(response,url);
