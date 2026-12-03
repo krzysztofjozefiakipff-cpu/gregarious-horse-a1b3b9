@@ -70,6 +70,7 @@ const foxSpeech=createFoxSpeech(aiKey);
 const moderate=createModerator(aiKey);
 const webAssist=createWebAssistant({key:aiKey,model:process.env.LEJEK_AI_MODEL||undefined});
 const assist=createAssistant({key:aiKey,model:process.env.LEJEK_AI_MODEL||undefined});
+const reportAssist=createAssistant({key:aiKey,model:process.env.LEJEK_AI_MODEL||undefined,concurrency:2,queueSize:2,budgetMs:12000});
 const GIPHY_API_KEY=process.env.GIPHY_API_KEY?.trim()||'';
 const DB = {
   prepare(sql) {
@@ -249,25 +250,26 @@ async function reportPreviewPages(pdf) {
 }
 
 async function reportConclusions(report) {
-  const unavailable='Lisek nie mógł przygotować wniosków. Wygeneruj raport ponownie, aby ponowić analizę.';
-  if (!assist) return unavailable;
+  const fallback='Analiza Liska jest chwilowo niedostępna. Wykresy i tabele powyżej zawierają dane z raportu.';
+  if (!reportAssist) return {text:fallback,ai:false};
   const {type}=report;
   const facts=worker.reportAnalysisFacts(report);
   const started=Date.now();
   try {
-    const text=await assist(
+    const text=await reportAssist(
       'Napisz do czterech krótkich akapitów wniosków na koniec raportu zarządczego. Nie dodawaj tytułu. '+
       'Wskaż najistotniejsze odchylenia od planu lub tempa, ryzyka i działania dla kierownika. '+
       'W raporcie marketingowym oceń konwersję według źródeł i uwzględnij liczebność prób. '+
       worker.reportAnalysisRules,
       facts);
-    return text||unavailable;
+    return text?{text,ai:true}:{text:fallback,ai:false};
   } catch (error) {
     const reason=error.name==='TimeoutError'?'timeout'
       :error.message==='Assistant busy'?'busy'
-      :error.message==='Assistant output missing'?'missing-output':'request-failed';
+      :error.message==='Assistant output missing'?'missing-output'
+      :/^AI HTTP \d{3}$/.test(error.message)?error.message:'request-failed';
     console.warn('Wnioski Liska do PDF:',{type,reason,elapsedMs:Date.now()-started});
-    return unavailable;
+    return {text:fallback,ai:false};
   }
 }
 
@@ -281,7 +283,9 @@ async function downloadReportPdf(response,url) {
   if (activeReportPdfs>=4) return Response.json({error:'Eksport jest zajęty. Spróbuj ponownie za chwilę.'},{status:503,headers});
   activeReportPdfs++;
   try {
-    report.conclusions=await reportConclusions(report);
+    const conclusions=await reportConclusions(report);
+    report.conclusions=conclusions.text;
+    report.conclusionsAI=conclusions.ai;
     const pdf=await new Promise((resolve,reject)=>{
       const child=spawn('python3',['scripts/management-report-pdf.py'],{stdio:['pipe','pipe','inherit'],timeout:20000});
       const chunks=[];

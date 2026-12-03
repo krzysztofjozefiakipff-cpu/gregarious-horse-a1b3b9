@@ -991,6 +991,17 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
     if ((isFox||feature==='chat')&&(typeof question!=='string'||!question.trim()||question.length>500))
       return json({error:'Wpisz pytanie do 500 znaków.'},400);
     const interactive=isFox||feature==='chat';
+    const started=Date.now();
+    const assistantFailure=(phase,error)=>{
+      const reason=error.name==='TimeoutError'?'timeout'
+        :error.message==='Assistant busy'?'busy'
+        :/^AI HTTP \d{3}$/.test(error.message)?error.message:'request-failed';
+      console.warn('Lisek',{feature,phase,reason,elapsedMs:Date.now()-started});
+      const busy=reason==='busy'||reason==='AI HTTP 429';
+      return json({error:busy?'Lisek obsługuje teraz dużo zapytań. Spróbuj za chwilę.'
+        :reason==='timeout'?'Lisek potrzebował za dużo czasu na odpowiedź. Spróbuj ponownie.'
+        :'Asystent jest chwilowo niedostępny. Spróbuj ponownie.'},503);
+    };
     const refused={text:'To pytanie lub odpowiedź wykracza poza zasady Liska. Mogę pomóc w sprawach związanych z aplikacją, sprzedażą lub informacjami publicznymi.'};
     try {
       if (interactive&&(!env.moderate||await env.moderate(question.trim()))) return json(refused);
@@ -1041,8 +1052,8 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
           return json({text:'Nie udało mi się przygotować zapytania do internetu. Spróbuj podać sam temat, miejscowości, datę i godziny.'});
         }
       }
-    } catch {
-      return json({error:'Lisek nie mógł bezpiecznie obsłużyć pytania. Spróbuj ponownie.'},503);
+    } catch (error) {
+      return assistantFailure('przygotowanie pytania',error);
     }
     const sourceLabels=foxSources;
     let facts,instructions;
@@ -1133,7 +1144,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       if (hasCyrillic(text)) throw new Error('Assistant answer contains Cyrillic');
       return json(interactive&&await env.moderate(text)?refused:{text});
     }
-    catch {return json({error:'Asystent jest chwilowo niedostępny. Spróbuj ponownie.'},503);}
+    catch (error) {return assistantFailure('odpowiedź',error);}
   }
   if (path==='/api/daily-briefing') {
     const {person,day,action,actual,goals,forecast,rows,previousRows,version,part}=body;
