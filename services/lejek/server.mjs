@@ -59,6 +59,9 @@ try {
   if (!database.prepare('PRAGMA table_info(communication_departments)').all().some(column=>column.name==='salon')) {
     database.exec(readFileSync('drizzle/0043_salon_carwashes.sql','utf8'));
   }
+  if (!database.prepare("SELECT 1 FROM sqlite_schema WHERE name='communication_mail_outbox'").get()) {
+    database.exec(readFileSync('drizzle/0045_communication_mail.sql','utf8'));
+  }
   if (!database.prepare('PRAGMA table_info(lejek_sessions)').all().some(column=>column.name==='remembered')) {
     database.exec(readFileSync('drizzle/0044_remembered_sessions.sql','utf8'));
   }
@@ -451,6 +454,54 @@ async function handle(request) {
   }
   return response.ok ? renewSession(response) : response;
 }
+let deliveringCommunicationMail=false;
+async function deliverCommunicationMail() {
+  if (!smtpReady||deliveringCommunicationMail||activeMailJobs>=4) return;
+  deliveringCommunicationMail=true;
+  try {
+    const jobs=database.prepare(`SELECT o.message,o.recipient,o.attempts,t.title,m.message AS text,
+      COALESCE(a.name,'Bieg Wyżej') AS author,
+      EXISTS(SELECT 1 FROM archived_users x WHERE x.email=o.recipient) AS archived
+      FROM communication_mail_outbox o JOIN communication_messages m ON m.id=o.message
+      JOIN communication_threads t ON t.id=m.thread LEFT JOIN accounts a ON a.email=m.author
+      WHERE o.attempts<5 AND o.next_attempt<=? ORDER BY o.next_attempt,o.message LIMIT ?`)
+      .all(Date.now(),Math.min(3,4-activeMailJobs));
+    await Promise.all(jobs.map(async job=>{
+      const remove=()=>database.prepare('DELETE FROM communication_mail_outbox WHERE message=? AND recipient=?')
+        .run(job.message,job.recipient);
+      const now=Date.now();
+      const claim=database.prepare('UPDATE communication_mail_outbox SET next_attempt=? WHERE message=? AND recipient=? AND next_attempt<=?')
+        .run(now+60_000,job.message,job.recipient,now);
+      if (!claim.changes) return;
+      if (job.archived) return remove();
+      activeMailJobs++;
+      try {
+        await new Promise((resolve,reject)=>{
+          const mail=spawn('python3',['scripts/reset-mail.py','--communication'],{stdio:['pipe','ignore','inherit'],timeout:15000});
+          mail.stdin.on('error',reject);
+          mail.on('error',reject);
+          mail.on('close',code=>code===0?resolve():reject(new Error('SMTP failed')));
+          mail.stdin.end(JSON.stringify([job.recipient,job.author,job.title,job.text]));
+        });
+      } catch {
+        const attempts=job.attempts+1;
+        database.prepare('UPDATE communication_mail_outbox SET attempts=?,next_attempt=? WHERE message=? AND recipient=?')
+          .run(attempts,Date.now()+60_000*2**job.attempts,job.message,job.recipient);
+        console.warn('Bieg Wyżej: kopia wiadomości e-mail nie została dostarczona',{message:job.message,attempts});
+        return;
+      } finally {
+        activeMailJobs--;
+      }
+      remove();
+    }));
+  } catch {
+    console.error('Bieg Wyżej: błąd kolejki kopii wiadomości e-mail');
+  } finally {
+    deliveringCommunicationMail=false;
+  }
+}
+setInterval(deliverCommunicationMail,5000).unref();
+
 let generatingReports=false;
 let generatedReportDay;
 async function generateReports() {

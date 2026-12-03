@@ -92,7 +92,7 @@ async function showCommunicationInbox() {
     const options=[...data.contacts.map(person=>new Option(person.name+' · '+(person.salon||person.groupName||''),JSON.stringify({kind:'direct',recipient:person.contact}))),
       ...data.departments.map(({groupName,department,name,type,salon})=>
         new Option([name,salon??(type==='carwash'?'Bez przypisanego salonu':groupName)].join(' · '),JSON.stringify({kind:'department',department,group:groupName}))),
-      ...data.announcements.map(({scope,name})=>new Option('Ogłoszenie · '+name,JSON.stringify({kind:'announcement',scope,audience:name})))];
+      ...data.announcements.map(({scope,name})=>new Option((scope==='group'?'Cała grupa · ':'Cały salon · ')+name,JSON.stringify({kind:'announcement',scope,audience:name})))];
     destinations.replaceChildren(new Option('Wybierz odbiorcę',''),...options);
     if (options.some(option=>option.value===selected)) destinations.value=selected;
     communicationNode('compose').hidden=!options.length;
@@ -161,7 +161,11 @@ communicationSend.onsubmit=event=>{
   if (!destination.value) return;
   void submitCommunication(communicationSend,{action:'send',...JSON.parse(destination.value),title:title.value,message:message.value},result=>{
     communicationSend.reset();
-    return showCommunicationThread(result.thread);
+    return showCommunicationThread(result.thread).then(()=>{
+      if (communicationDialog.open&&communicationThread===result.thread&&!communicationStatus.textContent) {
+        communicationStatus.textContent='Wiadomość została wysłana w aplikacji.';
+      }
+    });
   });
 };
 communicationReply.onsubmit=event=>{

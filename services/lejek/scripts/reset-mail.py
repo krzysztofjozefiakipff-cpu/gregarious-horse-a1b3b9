@@ -20,6 +20,20 @@ def main():
         if "--check" in sys.argv[1:]:
             print("Bieg Wyżej: SMTP authentication succeeded")
             return
+        if "--communication" in sys.argv[1:]:
+            recipient, author, subject, text = json.load(sys.stdin)
+            message = EmailMessage()
+            message["From"] = sender
+            message["To"] = recipient
+            message["Subject"] = "Bieg Wyżej — " + " ".join(subject.split())
+            message.set_content(
+                f"Wiadomość od {author} w aplikacji Bieg Wyżej.\n\n"
+                f"{text}\n\n"
+                "Aby otworzyć rozmowę, zaloguj się na https://biegwyzej.pl "
+                "i wybierz dzwoneczek.\n"
+            )
+            smtp.send_message(message)
+            return
         recipient, url, *details = json.load(sys.stdin)
         message = EmailMessage()
         message["From"] = sender
