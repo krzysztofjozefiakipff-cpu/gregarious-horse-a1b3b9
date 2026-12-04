@@ -53,35 +53,105 @@ const canonicalPost = value => {
       'wykop.pl': /^\/wpis\/\d+/,
       'forumsamochodowe.pl': /^\/[^/]+-vt\d+(?:-\d+)?\.htm/,
       'forum.autokacik.pl': /^\/topic\/\d+-/,
+      'forum.jaecoo-klub.pl': /^\/d\/\d+(?:-[^/]+)?(?:\/\d+)?\/?$/,
+      'forum.toyotaklub.org.pl': /^\/index\.php$/,
+      'forum.skodaclub.pl': /^\/[^/]+\/[^/]+-t\d+(?:-\d+)?\.html$/,
     };
     if (!Object.hasOwn(allowed,host) || !allowed[host].test(url.pathname)) return null;
     url.hostname = host === 'twitter.com' ? 'x.com' : host;
-    url.search = '';
-    url.hash = '';
+    const original = url.searchParams;
+    const direct = new URLSearchParams();
+    if (host==='forum.toyotaklub.org.pl') {
+      const topic = original.get('topic')??'';
+      if (!/^\d+(?:\.(?:\d+|msg\d+))?$/.test(topic)) return null;
+      direct.set('topic',topic);
+    }
+    if (host==='forum.autokacik.pl'&&/^\d+$/.test(original.get('comment')??'')) {
+      direct.set('comment',original.get('comment'));
+      direct.set('do','findComment');
+    }
+    url.search = direct.toString();
+    if (!['forum.toyotaklub.org.pl','forum.autokacik.pl'].includes(host)||!/^#(?:msg|comment-)\d+$/.test(url.hash)) url.hash = '';
     url.pathname = url.pathname.replace(/\/$/,'');
     return url.href;
   } catch { return null; }
 };
 
-export function parseSocialLeads(answer, now) {
-  const cited = new Set(answer.citations.map(item => canonicalPost(item.url)).filter(Boolean));
-  const lines = answer.text.split('\n').map(line => line.trim()).filter(line => line.startsWith('{') && line.endsWith('}'));
-  const leads = new Map();
-  for (const line of lines) {
-    try {
-      const row = JSON.parse(line);
-      const url = canonicalPost(row.url);
-      const date = Date.parse(row.publishedAt);
-      if (!url || !cited.has(url) || !Number.isFinite(date) || date > now || date < now - 72 * hour) continue;
-      const comment = facebookComment(new URL(url));
-      if (row.kind==='comment' && !comment) continue;
-      const clean = value => typeof value === 'string' ? value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'').replace(/(?:\+?\d[ ().-]*){9,}/g,'').trim().slice(0,320) : '';
-      const details = Object.fromEntries(['model','budget','location','need'].map(key => [key,clean(row[key])]));
-      if (comment) details.kind = 'comment';
-      if (details.need) leads.set(url,{url,publishedAt:new Date(date).toISOString(),details});
-    } catch { /* Skip malformed search results. */ }
+function readSearchObjects(text) {
+  const values = [];
+  let depth = 0;
+  let start = 0;
+  let quoted = false;
+  let escaped = false;
+  for (let index=0;index<text.length;index++) {
+    const char = text[index];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char==='\\') escaped = true;
+      else if (char==='"') quoted = false;
+      continue;
+    }
+    if (!depth) {
+      if (char==='{') {start=index;depth=1;}
+      continue;
+    }
+    if (char==='"') quoted = true;
+    else if (char==='{') depth++;
+    else if (char==='}'&&--depth===0) {
+      try { values.push(JSON.parse(text.slice(start,index+1))); }
+      catch { /* An incomplete result is reported separately from a confirmed zero. */ }
+    }
   }
-  return [...leads.values()].slice(0,10);
+  return values;
+}
+
+function readSearchAnswer(answer,now) {
+  const evidence = new Set([
+    ...(answer.citations??[]).map(item=>item.url),...(answer.opened??[])
+  ].map(canonicalPost).filter(Boolean));
+  const objects = readSearchObjects(answer.text);
+  const rows = objects.flatMap(row=>Array.isArray(row.results)?row.results:[row]);
+  const leads = new Map();
+  for (const row of rows) {
+    if (!row||typeof row!=='object') continue;
+    const url = canonicalPost(row.url);
+    const date = typeof row.publishedAt==='string'?Date.parse(row.publishedAt):NaN;
+    if (!url || !evidence.has(url) || !Number.isFinite(date) || date > now || date < now - 72 * hour) continue;
+    const comment = facebookComment(new URL(url));
+    if (row.kind==='comment' && !comment) continue;
+    const clean = value => typeof value === 'string' ? value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'').replace(/(?:\+?\d[ ().-]*){9,}/g,'').trim().slice(0,320) : '';
+    const details = Object.fromEntries(['model','budget','location','need'].map(key => [key,clean(row[key])]));
+    if (comment) details.kind = 'comment';
+    if (details.need) leads.set(url,{url,publishedAt:new Date(date).toISOString(),details});
+  }
+  const confirmedEmpty = objects.some(row=>row.noResults===true||(row.status==='no_results'&&Array.isArray(row.results)&&!row.results.length));
+  return {leads:[...leads.values()].slice(0,10),confirmedEmpty};
+}
+
+export function parseSocialLeads(answer,now) {
+  return readSearchAnswer(answer,now).leads;
+}
+
+const brandModels = {
+  OMODA:'Omoda 5, Omoda 5 HEV, Omoda 5 EV, Omoda 7, Omoda 7 SHS, Omoda 9, Omoda 9 SHS',
+  JAECOO:'Jaecoo 5, Jaecoo 7, Jaecoo 7 HEV, Jaecoo 7 SHS, Jaecoo 8, J7 SHS, J8',
+};
+
+const searchScopes = [
+  {name:'Facebook',domains:['facebook.com'],instructions:`Szukaj w publicznie indeksowanych grupach, stronach i komentarzach Facebooka. Wykonaj osobne zapytania do site:facebook.com/groups i do pozostałych publicznych stron oraz użyj nazw modeli. Szukaj krótkich komentarzy typu „macie od ręki?” lub „poproszę o ofertę”, również gdy model wynika z tematu posta. Dla komentarza sprawdź jego własną datę i zwróć bezpośredni adres z comment_id lub reply_comment_id. Sam adres posta nie jest dowodem dla komentarza.`},
+  {name:'Reddit, X, Bluesky i fora',instructions:`Szukaj niezależnie w Reddit, X, Bluesky i polskich forach (np. Wykop, Forum Samochodowe, Autokącik i fora właścicieli marki). Zmieniaj zapytania między nazwą marki, modelami i frazami zakupowymi. Uwzględnij prośby o konkretną ofertę, ceny, dostępność, leasing, raty lub flotę.`},
+];
+
+function searchPrompt({brand,now,phrases,source}) {
+  const from = new Date(now-72*hour).toISOString();
+  const to = new Date(now).toISOString();
+  const models = brandModels[brand.toUpperCase()];
+  return `Znajdź publiczne polskojęzyczne zapytania kupujących w Polsce o nowe auta marki "${brand}", opublikowane między ${from} a ${to}.
+${source.instructions}
+${models?'Użyj także nazw modeli: '+models+'.':''}
+Wypróbuj oddzielnie frazy: „szukam oferty”, „poproszę o ofertę”, „szukam leasingu”, „kupię”, „dostępny od ręki”, „finansowanie”, „ile wynosi rata”. ${phrases.length?'Dodatkowe frazy: '+JSON.stringify(phrases)+'.':''}
+Uwzględnij wpis, jeśli autor realnie szuka oferty lub dostępności i bierze pod uwagę tę markę, także gdy porównuje kilka marek. Sprawdź treść, datę publikacji i bezpośredni adres oryginału. Nie podstawiaj daty indeksowania. Pomijaj reklamy, auta używane, ogólne dyskusje i treści bez potwierdzonej daty. Nie zbieraj danych kontaktowych ani tożsamości autorów.
+Zwróć jeden obiekt JSON z tablicą results, maksymalnie 10 elementów z polami url, kind (post albo comment na Facebooku), publishedAt (ISO 8601), model, budget, location, need. Dołącz cytowania do konkretnych źródeł obok JSON. Jeśli niczego nie potwierdzisz, zwróć {"status":"no_results","results":[]}. Jeśli źródeł nie da się sprawdzić, zwróć {"status":"unavailable","results":[]}.`;
 }
 
 export async function scanSocialLeads(db, search, now = Date.now()) {
@@ -99,25 +169,28 @@ export async function scanSocialLeads(db, search, now = Date.now()) {
     VALUES (?,?,?,?,?) ON CONFLICT(brand) DO UPDATE SET state=excluded.state,changed_at=excluded.changed_at,
     result_count=excluded.result_count,new_count=excluded.new_count`);
   progress.run(brand,'running',new Date(now).toISOString(),null,null);
+  db.prepare('UPDATE social_lead_scan_progress SET unavailable_sources=NULL WHERE brand=?').run(brand);
   try {
     const phrases = db.prepare(`SELECT p.phrase FROM social_lead_phrases p
       JOIN social_lead_brands b ON b.person=p.person
       JOIN accounts a ON a.id=p.person
       WHERE b.brand=? AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)
       GROUP BY p.phrase ORDER BY count(*) DESC,p.phrase LIMIT 30`).all(brand).map(row=>row.phrase);
-    const extraTerms = phrases.length
-      ? ' Użyj także tych dodatkowych fraz jako alternatywnych haseł w połączeniu z marką lub modelem: '+JSON.stringify(phrases)+'.'
-      : '';
-    const answer = await search(`
-Szukaj polskojęzycznych zapytań kupujących w Polsce dla marki "${brand}", opublikowanych w ciągu 72 godzin przed ${new Date(now).toISOString()}.
-Zacznij od publicznie indeksowanych grup Facebooka (site:facebook.com/groups), następnie sprawdź komentarze pod postami grup i publicznych stron Facebooka. Szukaj też fraz zakupowych w komentarzach, np. "poproszę o ofertę", "szukam leasingu", "macie od ręki?", "ile wynosi rata?". Spróbuj wyszukiwań łączących nazwę marki lub modelu z tymi frazami i identyfikatorem comment_id. Model może wynikać z tematu posta, jeśli komentarz jednoznacznie dotyczy tego modelu. Następnie sprawdź Reddit, X, Bluesky i polskie fora motoryzacyjne.
-Przyjmuj tylko publiczne treści o wyraźnej intencji zakupu nowego auta, dostępności od ręki, ratach, leasingu lub zakupie flotowym. Zweryfikuj treść i datę na oryginalnym źródle. Dla komentarza sprawdź datę samego komentarza i wymagaj oryginalnego bezpośredniego linku z comment_id lub reply_comment_id. Sam link do posta nie wystarcza do zgłoszenia komentarza. Nie zgaduj linków ani dat. Dwa niezależne zapytania pod jednym postem traktuj osobno. Odrzuć reklamy, auta używane, ogólne dyskusje i treści bez potwierdzonej daty.
-Nie podawaj telefonów, e-maili ani tożsamości autorów. Dla każdego trafienia podaj w osobnej linii obiekt JSON z polami url, kind (post albo comment), publishedAt (ISO 8601), model, budget, location, need. Bez numerowania. Podaj cytowanie do tego samego oryginalnego linku w oddzielnej linii. Maksymalnie 10 wyników. Gdy wyszukiwanie się zakończyło i nie ma żadnego zweryfikowanego wyniku, zwróć osobną linię {"noResults":true}.${extraTerms}`);
-    const save = db.prepare('INSERT OR IGNORE INTO social_leads(brand,url,published_at,details) VALUES (?,?,?,?)');
-    const leads = parseSocialLeads(answer,now);
-    if (!leads.length&&!answer.text.split('\n').some(line=>/^\s*\{\s*"noResults"\s*:\s*true\s*\}\s*$/.test(line))) {
-      throw new Error('Unconfirmed search response');
+    const results = [];
+    const missed = [];
+    for (const source of searchScopes) {
+      try {
+        const answer = await search(searchPrompt({brand,now,phrases,source}),{socialLeads:true,domains:source.domains});
+        const result = readSearchAnswer(answer,now);
+        if (!result.leads.length&&!result.confirmedEmpty) missed.push(source.name);
+        results.push(...result.leads);
+      } catch {
+        missed.push(source.name);
+      }
     }
+    if (missed.length===searchScopes.length) throw new Error('Unconfirmed search response');
+    const leads = [...new Map(results.map(lead=>[lead.url,lead])).values()].slice(0,10);
+    const save = db.prepare('INSERT OR IGNORE INTO social_leads(brand,url,published_at,details) VALUES (?,?,?,?)');
     const finished = new Date().toISOString();
     db.exec('BEGIN IMMEDIATE');
     try {
@@ -125,6 +198,8 @@ Nie podawaj telefonów, e-maili ani tożsamości autorów. Dla każdego trafieni
       for (const lead of leads) added += save.run(brand,lead.url,lead.publishedAt,JSON.stringify(lead.details)).changes;
       db.prepare('UPDATE social_lead_scans SET checked_at=? WHERE brand=?').run(finished,brand);
       progress.run(brand,'done',finished,leads.length,added);
+      db.prepare('UPDATE social_lead_scan_progress SET unavailable_sources=? WHERE brand=?')
+        .run(missed.join(', '),brand);
       db.prepare('DELETE FROM social_leads WHERE published_at<?').run(new Date(now-30*24*60*60*1000).toISOString());
       db.exec('COMMIT');
     } catch (error) {

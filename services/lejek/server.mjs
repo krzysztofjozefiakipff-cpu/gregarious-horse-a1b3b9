@@ -66,6 +66,10 @@ try {
   if (!database.prepare('PRAGMA table_info(lejek_sessions)').all().some(column=>column.name==='remembered')) {
     database.exec(readFileSync('drizzle/0044_remembered_sessions.sql','utf8'));
   }
+  if (!database.prepare("SELECT 1 FROM pragma_table_info('social_lead_scan_progress') WHERE name='unavailable_sources'").get()) {
+    database.exec(readFileSync('drizzle/0049_social_lead_coverage.sql','utf8'));
+    database.exec('UPDATE social_lead_scans SET next_at=0');
+  }
   database.exec('COMMIT');
 } catch(error) { database.exec('ROLLBACK'); throw error; }
 const aiKey=process.env.OPENAI_API_KEY?.trim();

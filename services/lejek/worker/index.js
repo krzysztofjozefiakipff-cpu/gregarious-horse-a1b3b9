@@ -417,7 +417,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
         WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)`,JSON.stringify([...managedSalons]));
     const scanStatuses=async()=>list(db,`SELECT scope.value AS brand,s.checked_at,s.next_at,
-        p.state,p.changed_at,p.result_count,p.new_count
+        p.state,p.changed_at,p.result_count,p.new_count,p.unavailable_sources
       FROM json_each(?) scope
       LEFT JOIN social_lead_scans s ON s.brand=scope.value
       LEFT JOIN social_lead_scan_progress p ON p.brand=scope.value
