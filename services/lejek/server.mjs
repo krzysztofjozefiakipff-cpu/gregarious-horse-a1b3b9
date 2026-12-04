@@ -1,5 +1,3 @@
-import {refreshFleetLeads} from './scripts/fleet-leads.mjs';
-import {scanSocialLeads} from './scripts/social-leads.mjs';
 import {createAssistant,createTranscriber,createWebAssistant,createModerator,createFoxSpeech} from './scripts/assistant.mjs';
 import {execFile,spawn} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
@@ -19,7 +17,7 @@ const allowedHosts = new Set(['lejek.carvamo.com', 'biegwyzej.pl', 'www.biegwyze
 const accounts = 'http://carvamo-accounts-staging:8000';
 const database = new DatabaseSync(process.env.LEJEK_DB ?? '/data/lejek.sqlite');
 database.exec('PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;');
-for (const file of ['0000_lejek','0001_daily','0002_bieg','0003_sidebar','0004_enable_meme','0005_meme_assignments','0006_meme_feedback','0007_giphy','0008_review_plans','0009_daily_lessons','0010_dealer_groups','0011_meme_votes','0012_manager_salons','0013_account_roles','0014_archived_users','0015_identity','0016_report_exclusions','0017_salon_plans','0018_plan_approvals','0019_source_plans','0020_password_resets','0021_daily_drafts','0022_lesson_packs','0023_work_calendar','0024_seller_source_profiles','0025_archive_report_periods','0026_direct_salon_plans','0027_salon_plan_change_requests','0029_user_contact_details','0031_dealer_group_brand','0032_management_reports','0033_daily_briefings','0034_briefing_result_corrections','0037_briefing_signoffs','0038_briefing_day_resolutions','0039_dealer_group_theme','0040_communication','0041_user_feedback','0046_social_leads','0047_social_lead_phrases','0048_social_lead_progress']) {
+for (const file of ['0000_lejek','0001_daily','0002_bieg','0003_sidebar','0004_enable_meme','0005_meme_assignments','0006_meme_feedback','0007_giphy','0008_review_plans','0009_daily_lessons','0010_dealer_groups','0011_meme_votes','0012_manager_salons','0013_account_roles','0014_archived_users','0015_identity','0016_report_exclusions','0017_salon_plans','0018_plan_approvals','0019_source_plans','0020_password_resets','0021_daily_drafts','0022_lesson_packs','0023_work_calendar','0024_seller_source_profiles','0025_archive_report_periods','0026_direct_salon_plans','0027_salon_plan_change_requests','0029_user_contact_details','0031_dealer_group_brand','0032_management_reports','0033_daily_briefings','0034_briefing_result_corrections','0037_briefing_signoffs','0038_briefing_day_resolutions','0039_dealer_group_theme','0040_communication','0041_user_feedback']) {
   database.exec(readFileSync('drizzle/'+file+'.sql','utf8').replaceAll('CREATE TABLE ', 'CREATE TABLE IF NOT EXISTS '));
 }
 if (!database.prepare("SELECT sql FROM sqlite_schema WHERE name='work_calendar'").get().sql.includes("'sick'")) {
@@ -66,14 +64,6 @@ try {
   }
   if (!database.prepare('PRAGMA table_info(lejek_sessions)').all().some(column=>column.name==='remembered')) {
     database.exec(readFileSync('drizzle/0044_remembered_sessions.sql','utf8'));
-  }
-  if (!database.prepare("SELECT 1 FROM pragma_table_info('social_lead_scan_progress') WHERE name='unavailable_sources'").get()) {
-    database.exec(readFileSync('drizzle/0049_social_lead_coverage.sql','utf8'));
-    database.exec('UPDATE social_lead_scans SET next_at=0');
-  }
-  if (!database.prepare("SELECT 1 FROM sqlite_schema WHERE name='fleet_lead_scan'").get()) {
-    database.exec(readFileSync('drizzle/0050_fleet_lead_feed.sql','utf8'));
-    database.exec('UPDATE social_lead_scans SET next_at=0');
   }
   database.exec('COMMIT');
 } catch(error) { database.exec('ROLLBACK'); throw error; }
@@ -549,30 +539,3 @@ createServer(async (req,res)=>{
     res.end('Usługa chwilowo niedostępna');
   }
 }).listen(Number(process.env.PORT??8075),'0.0.0.0');
-
-if (webAssist) {
-  database.exec(`UPDATE social_lead_scans SET next_at=0 WHERE brand IN
-    (SELECT brand FROM social_lead_scan_progress WHERE state='running');
-    DELETE FROM social_lead_scan_progress WHERE state='running';`);
-  database.prepare(`UPDATE social_lead_scans
-    SET next_at=min(next_at,coalesce(unixepoch(checked_at)*1000,?)+3600000)`).run(Date.now());
-  let scanning = false;
-  setInterval(async () => {
-    if (scanning) return;
-    scanning = true;
-    try { await scanSocialLeads(database,webAssist); }
-    catch (error) { console.error('Social lead search:',error.message); }
-    finally { scanning = false; }
-  },10000).unref();
-}
-
-let fleetScanning = false;
-async function scanFleet() {
-  if (fleetScanning) return;
-  fleetScanning = true;
-  try { await refreshFleetLeads(database); }
-  catch (error) { console.error('Fleet lead search:',error.message); }
-  finally { fleetScanning = false; }
-}
-setTimeout(scanFleet,10000).unref();
-setInterval(scanFleet,3600000).unref();

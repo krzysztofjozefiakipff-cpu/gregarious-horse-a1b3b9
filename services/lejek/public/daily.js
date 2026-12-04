@@ -2791,10 +2791,9 @@ function mobileLink(route,label) {
 }
 
 const salonLifeModule=['z-zycia-salonu','Z życia salonu','chat'];
-const socialLeadsModule=['zapytania','Zapytania z internetu','chat'];
 const sellerModules=[
   ['dzisiaj','Dzisiaj','calendar'],['wyniki','Wpis dzienny','clipboard'],['plan','Wyniki','bars'],
-  ['kalendarz-pracy','Kalendarz pracy','clock'],['lekcja','Lekcja na dziś','book'],['narzedzia','Narzędzia','settings'],socialLeadsModule,salonLifeModule
+  ['kalendarz-pracy','Kalendarz pracy','clock'],['lekcja','Lekcja na dziś','book'],['narzedzia','Narzędzia','settings'],salonLifeModule
 ];
 
 function renderMoreMenu(host,modules) {
@@ -2804,7 +2803,7 @@ function renderMoreMenu(host,modules) {
   if (host.dataset.modules===signature) return;
   host.dataset.modules=signature;
   host.replaceChildren(...modules.map(([route,label,icon])=>{
-    const external=route===salonLifeModule[0]||route===socialLeadsModule[0];
+    const external=route===salonLifeModule[0];
     const tools=route==='narzedzia'&&data.role!=='seller';
     const link=external?document.createElement('a'):mobileLink(route,label);
     if (tools) {
@@ -2812,7 +2811,7 @@ function renderMoreMenu(host,modules) {
       link.href='#narzedzia';
       link.onclick=event=>{event.preventDefault();openAccountTools();};
     }
-    if (external) link.href=(route===socialLeadsModule[0]?'/narzedzia/zapytania.html?':'/z-zycia-salonu.html?')+params;
+    if (external) link.href='/z-zycia-salonu.html?'+params;
     const tile=document.createElement('span');
     tile.className='module-menu-icon';
     tile.innerHTML=panelIcon(icon);
@@ -2891,7 +2890,7 @@ function selectRoleFunction(routes) {
   $('#management-more').hidden=active!=='wiecej';
   if (active==='wiecej') {
     const modules=routes.map(route=>[route,...details(route).slice(0,2)]);
-    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],...(data.role==='manager'?[socialLeadsModule]:[]),salonLifeModule]);
+    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],salonLifeModule]);
   }
   const buttons=$('#role-function-buttons');
   const select=$('#role-function-select');
@@ -2982,7 +2981,7 @@ function selectManagementView() {
     const modules=[...adminModules];
     if (!adminBackfill.hidden) modules.push(['zalegle-aktywnosci','Zaległe aktywności','clipboard']);
     if (adminPreviewBars.some(id=>!$('#'+id).hidden)) modules.push(['podglad-paneli','Podgląd paneli','eye']);
-    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],...(data.role==='manager'?[socialLeadsModule]:[]),salonLifeModule]);
+    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],salonLifeModule]);
   }
   const toolsTitle=$('#admin-tools-title');
   if (route==='zalegle-aktywnosci'&&!adminBackfill.hidden) {
