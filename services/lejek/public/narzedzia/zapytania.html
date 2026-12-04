@@ -10,15 +10,25 @@
     article,form{padding:18px;border:1px solid #e0d1e3;border-radius:12px;background:white;margin:14px 0}
     input,select,button{box-sizing:border-box;font:inherit;padding:9px;border:1px solid #ad8db5;border-radius:8px}
     input,select{width:100%;margin-bottom:12px}button{background:#451f4e;color:white;cursor:pointer}
+    nav{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:20px}
+    nav a{display:inline-flex;align-items:center;gap:6px;padding:8px 10px;background:white;border:1px solid #e0d1e3;border-radius:8px;text-decoration:none}
+    nav svg{width:20px;height:20px;stroke:currentColor}button:disabled{opacity:.6;cursor:default}
+    #scan-list{padding:0;list-style:none}#scan-list li{padding:10px 0;border-bottom:1px solid #e0d1e3}
     a{color:#5d296a}h1{line-height:1.15}h2{font-size:19px;margin:0}p{margin:8px 0}
   </style>
-  <script defer src="/narzedzia/zapytania.js"></script>
+  <script defer src="/panel-navigation.js"></script>
+  <script defer src="/narzedzia/zapytania.js?v=scan-status"></script>
 </head>
 <body><main>
-  <a id="back" href="/daily.html#wiecej">Wróć do panelu</a>
+  <nav id="navigation" aria-label="Panel Bieg Wyżej"><a href="/daily.html#wiecej">Wróć do panelu</a></nav>
   <h1>Zapytania z internetu</h1>
   <button id="search" type="button" disabled>Szukaj teraz</button>
   <p id="search-status" role="status"></p>
+  <section aria-labelledby="scan-heading">
+    <h2 id="scan-heading">Status wyszukiwania</h2>
+    <ul id="scan-list" aria-live="polite"></ul>
+    <p id="refresh-error" role="status"></p>
+  </section>
   <p id="status" role="status">Wczytywanie…</p>
   <form id="assignment" hidden>
     <label for="person">Handlowiec</label><select id="person"></select>

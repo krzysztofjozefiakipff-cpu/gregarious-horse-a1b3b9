@@ -411,26 +411,33 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
   const managedSalons=new Set(salons.map(({salon})=>salon));
   if (path==='/api/social-leads'||path==='/api/social-leads/search') {
     if (!['seller','manager'].includes(role)) return json({error:'Brak dostępu do zapytań.'},403);
+    const brandScope=role==='seller'
+      ? await list(db,'SELECT brand FROM social_lead_brands WHERE person=?',user.id)
+      : await list(db,`SELECT DISTINCT b.brand FROM social_lead_brands b JOIN accounts a ON a.id=b.person
+        WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
+        AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)`,JSON.stringify([...managedSalons]));
+    const scanStatuses=async()=>list(db,`SELECT scope.value AS brand,s.checked_at,s.next_at,
+        p.state,p.changed_at,p.result_count,p.new_count
+      FROM json_each(?) scope
+      LEFT JOIN social_lead_scans s ON s.brand=scope.value
+      LEFT JOIN social_lead_scan_progress p ON p.brand=scope.value
+      ORDER BY scope.value`,JSON.stringify(brandScope.map(row=>row.brand)));
     if (path.endsWith('/search')) {
       if (preview||request.method!=='POST'||request.headers.get('Origin')!==url.origin||
           request.headers.get('Content-Type')?.split(';')[0]!=='application/json') {
         return json({error:'Nieprawidłowe żądanie.'},403);
       }
       if (!env.webAssist) return json({error:'Wyszukiwanie jest chwilowo niedostępne.'},503);
-      const brandScope=role==='seller'
-        ? await list(db,'SELECT brand FROM social_lead_brands WHERE person=?',user.id)
-        : await list(db,`SELECT DISTINCT b.brand FROM social_lead_brands b JOIN accounts a ON a.id=b.person
-          WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
-          AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)`,JSON.stringify([...managedSalons]));
       if (!brandScope.length) return json({error:'Najpierw przypisz marki do wyszukiwania.'},400);
       const now=Date.now();
       const lastMinute=new Date(now-60000).toISOString();
       const queued=await db.batch(brandScope.map(({brand})=>db.prepare(`
-        INSERT INTO social_lead_scans(brand,next_at) VALUES (?,?)
+        INSERT INTO social_lead_scans(brand,next_at) VALUES (?,0)
         ON CONFLICT(brand) DO UPDATE SET next_at=excluded.next_at
         WHERE next_at>excluded.next_at AND (checked_at IS NULL OR checked_at<?)
-          AND next_at NOT BETWEEN excluded.next_at+3540000 AND excluded.next_at+3600000
-      `).bind(brand,now,lastMinute)));
+          AND NOT EXISTS (SELECT 1 FROM social_lead_scan_progress p
+            WHERE p.brand=excluded.brand AND p.state='running' AND next_at>?)
+      `).bind(brand,lastMinute,now)));
       return json({queued:queued.some(result=>result.meta.changes>0)},202);
     }
     const personalLeads=async()=>{
@@ -441,7 +448,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
         ORDER BY l.published_at DESC LIMIT 50`,user.id,new Date(Date.now()-72*3600000).toISOString());
       return {brands,items:items.map(({details,...item})=>({...item,...JSON.parse(details)}))};
     };
-    if (request.method==='GET'&&role==='seller') return json({role,...await personalLeads()});
+    if (request.method==='GET'&&role==='seller') return json({role,...await personalLeads(),scans:await scanStatuses(),searchAvailable:!!env.webAssist});
     if (role!=='manager') return json({error:'Marki przypisuje kierownik.'},403);
     const team=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
       WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
@@ -453,7 +460,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const phrases=await list(db,`SELECT person,phrase FROM social_lead_phrases
         WHERE person IN (SELECT value FROM json_each(?)) ORDER BY phrase`,JSON.stringify(team.map(row=>row.id)));
       const own=roles.includes('seller')?await personalLeads():null;
-      return json({role,own,team:team.map(person=>({...person,
+      return json({role,own,scans:await scanStatuses(),searchAvailable:!!env.webAssist,team:team.map(person=>({...person,
         brands:assignments.filter(row=>row.person===person.id).map(row=>row.brand),
         phrases:phrases.filter(row=>row.person===person.id).map(row=>row.phrase)
       }))});
