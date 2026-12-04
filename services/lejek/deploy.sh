@@ -69,6 +69,9 @@ try {
   process.exitCode=1;
 }
 NODE
+  if ! docker run --rm --network "$mail_network" --read-only --cap-drop ALL     --security-opt no-new-privileges -e OPENAI_API_KEY "$image" node scripts/check-social-search.mjs; then
+    echo 'Social search probe did not complete; deployment continues.'
+  fi
 fi
 old_image=
 old_volume=

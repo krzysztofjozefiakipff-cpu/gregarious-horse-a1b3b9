@@ -124,7 +124,8 @@ function readSearchAnswer(answer,now) {
     if (comment) details.kind = 'comment';
     if (details.need) leads.set(url,{url,publishedAt:new Date(date).toISOString(),details});
   }
-  const confirmedEmpty = objects.some(row=>row.noResults===true||(row.status==='no_results'&&Array.isArray(row.results)&&!row.results.length));
+  const confirmedEmpty = answer.searchCalls!==0&&objects.some(row=>
+    row.noResults===true||(row.status==='no_results'&&Array.isArray(row.results)&&!row.results.length));
   return {leads:[...leads.values()].slice(0,10),confirmedEmpty};
 }
 
@@ -138,7 +139,7 @@ const brandModels = {
 };
 
 const searchScopes = [
-  {name:'Facebook',domains:['facebook.com'],instructions:`Szukaj w publicznie indeksowanych grupach, stronach i komentarzach Facebooka. Wykonaj osobne zapytania do site:facebook.com/groups i do pozostałych publicznych stron oraz użyj nazw modeli. Szukaj krótkich komentarzy typu „macie od ręki?” lub „poproszę o ofertę”, również gdy model wynika z tematu posta. Dla komentarza sprawdź jego własną datę i zwróć bezpośredni adres z comment_id lub reply_comment_id. Sam adres posta nie jest dowodem dla komentarza.`},
+  {name:'Facebook',domains:['facebook.com'],instructions:`Najpierw szukaj w publicznie indeksowanych grupach Facebooka. Osobno wyszukaj site:facebook.com/groups nazwę marki, nazwy modeli i frazy zakupowe. Dopiero potem sprawdź publiczne strony Facebooka. Szukaj krótkich komentarzy typu „macie od ręki?” lub „poproszę o ofertę”, również gdy model wynika z tematu posta. Dla komentarza sprawdź jego własną datę i zwróć bezpośredni adres z comment_id lub reply_comment_id. Sam adres posta nie jest dowodem dla komentarza.`},
   {name:'Reddit, X, Bluesky i fora',instructions:`Szukaj niezależnie w Reddit, X, Bluesky i polskich forach (np. Wykop, Forum Samochodowe, Autokącik i fora właścicieli marki). Zmieniaj zapytania między nazwą marki, modelami i frazami zakupowymi. Uwzględnij prośby o konkretną ofertę, ceny, dostępność, leasing, raty lub flotę.`},
 ];
 
@@ -151,7 +152,7 @@ ${source.instructions}
 ${models?'Użyj także nazw modeli: '+models+'.':''}
 Wypróbuj oddzielnie frazy: „szukam oferty”, „poproszę o ofertę”, „szukam leasingu”, „kupię”, „dostępny od ręki”, „finansowanie”, „ile wynosi rata”. ${phrases.length?'Dodatkowe frazy: '+JSON.stringify(phrases)+'.':''}
 Uwzględnij wpis, jeśli autor realnie szuka oferty lub dostępności i bierze pod uwagę tę markę, także gdy porównuje kilka marek. Sprawdź treść, datę publikacji i bezpośredni adres oryginału. Nie podstawiaj daty indeksowania. Pomijaj reklamy, auta używane, ogólne dyskusje i treści bez potwierdzonej daty. Nie zbieraj danych kontaktowych ani tożsamości autorów.
-Zwróć jeden obiekt JSON z tablicą results, maksymalnie 10 elementów z polami url, kind (post albo comment na Facebooku), publishedAt (ISO 8601), model, budget, location, need. Dołącz cytowania do konkretnych źródeł obok JSON. Jeśli niczego nie potwierdzisz, zwróć {"status":"no_results","results":[]}. Jeśli źródeł nie da się sprawdzić, zwróć {"status":"unavailable","results":[]}.`;
+Zwróć jeden obiekt JSON z tablicą results, maksymalnie 10 elementów z polami url, kind (post albo comment na Facebooku), publishedAt (ISO 8601), model, budget, location, need. Dołącz cytowania do konkretnych źródeł obok JSON. Jeśli niczego nie potwierdzisz, zwróć {"status":"no_results","results":[]}. Jeśli źródeł nie da się sprawdzić, zwróć {"status":"unavailable","results":[]}. Dla zakresu Facebooka brak dostępu do konkretnych postów lub komentarzy grup oznacza "unavailable", nawet gdy wyszukiwarka pokazuje publiczne strony lub same profile grup.`;
 }
 
 export async function scanSocialLeads(db, search, now = Date.now()) {
