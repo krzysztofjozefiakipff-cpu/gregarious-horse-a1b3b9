@@ -1,0 +1,37 @@
+name: Photo Studio smoke test
+on:
+  push:
+    branches: [prototype/carvamo-photo-studio]
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r experiments/photo-studio/requirements.txt
+      - run: python -m py_compile experiments/photo-studio/app.py
+      - name: CPU inference
+        run: |
+          python - <<'PY'
+          import time
+          from PIL import Image, ImageDraw
+          from rembg import remove, new_session
+          im=Image.new("RGB",(640,480),"white")
+          ImageDraw.Draw(im).rectangle((100,150,540,350),fill="black")
+          session=new_session("u2net")
+          t=time.monotonic()
+          result=remove(im,session=session)
+          assert result.mode=="RGBA"
+          assert result.size==im.size
+          print("Inference seconds:",time.monotonic()-t)
+          result.save("smoke.png")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: photo-studio-smoke
+          path: smoke.png
