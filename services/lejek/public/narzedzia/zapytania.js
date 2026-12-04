@@ -112,7 +112,8 @@ function describeScan(scan,available,now) {
   if (scan.state==='done') {
     const summary = scan.result_count===0 ? 'Brak zweryfikowanych zapytań'
       : 'Znaleziono: '+scan.result_count+' · Nowe: '+scan.new_count;
-    return 'Zakończono '+formatDate(scan.changed_at)+'. '+summary+'. Kolejne: '+formatDate(scan.next_at);
+    const coverage = scan.unavailable_sources ? ' Część źródeł niepotwierdzona: '+scan.unavailable_sources+'.' : '';
+    return 'Zakończono '+formatDate(scan.changed_at)+'. '+summary+'.'+coverage+' Kolejne: '+formatDate(scan.next_at);
   }
   return 'Ostatnie sprawdzenie: '+(scan.checked_at?formatDate(scan.checked_at):'brak')+
     '. Kolejne: '+formatDate(scan.next_at);
