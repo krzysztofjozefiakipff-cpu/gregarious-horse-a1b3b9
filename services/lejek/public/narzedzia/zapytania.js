@@ -1,7 +1,12 @@
 const element = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const endpoint = '/api/social-leads?' + query;
-element('back').href = '/daily.html?' + query + '#wiecej';
+const panelRoute = route => '/daily.html?' + query + '#' + route;
+const navigation = element('navigation');
+navigation.querySelector('a').href = panelRoute('wiecej');
+if (['seller','manager'].includes(query.get('role'))) {
+  renderPanelTabs(navigation,query.get('role'),'wiecej',panelRoute);
+}
 
 async function api(options,url=endpoint) {
   const response = await fetch(url,options);
@@ -47,8 +52,7 @@ function renderOwnLeads(own) {
   }
 }
 
-function renderManager({team,own}) {
-  renderOwnLeads(own);
+function renderManager({team}) {
   element('status').textContent = team.length ? 'Przypisz marki handlowcom swojego salonu.' : 'Brak handlowców w przypisanych salonach.';
   if (!team.length) return;
   const select = element('person');
@@ -78,11 +82,8 @@ function renderManager({team,own}) {
       person.brands = [...new Set(brands.map(brand=>brand.toUpperCase()))];
       person.phrases = [...new Set(phrases.map(phrase=>phrase.toLocaleLowerCase('pl-PL')))];
       update();
-      if (own) {
-        const updated = await api();
-        renderOwnLeads(updated.own);
-      }
       element('status').textContent = 'Zapisano marki i frazy.';
+      refreshResults();
     } catch(error) { element('status').textContent = error.message; }
     finally { button.disabled = false; select.disabled = false; }
   });
@@ -90,36 +91,98 @@ function renderManager({team,own}) {
 
 const button = element('search');
 const searchStatus = element('search-status');
-let refreshTimer;
+const scanList = element('scan-list');
+let submitting = false;
+let refreshing = false;
+let scanSignature;
+let resultSignature;
+let initialLoad = true;
 
-function refreshResults() {
-  api().then(data=>{
-    if (data.role==='manager') return renderOwnLeads(data.own);
-    element('items').replaceChildren();
-    renderSeller(data);
-  }).catch(()=>{});
+const formatDate = value => new Date(value).toLocaleString('pl-PL',{
+  dateStyle:'short',timeStyle:'short',timeZone:'Europe/Warsaw'
+});
+
+function describeScan(scan,available,now) {
+  if (!available) return 'Wyszukiwarka chwilowo niedostępna';
+  if (scan.state==='running'&&scan.next_at>now) return 'Wyszukiwanie w toku od '+formatDate(scan.changed_at);
+  if (!scan.next_at||scan.next_at<=now) return 'Oczekuje na wyszukiwanie';
+  if (scan.state==='failed') {
+    return 'Wyszukiwanie nie powiodło się '+formatDate(scan.changed_at)+'. Ponowna próba: '+formatDate(scan.next_at);
+  }
+  if (scan.state==='done') {
+    const summary = scan.result_count===0 ? 'Brak zweryfikowanych zapytań'
+      : 'Znaleziono: '+scan.result_count+' · Nowe: '+scan.new_count;
+    return 'Zakończono '+formatDate(scan.changed_at)+'. '+summary+'. Kolejne: '+formatDate(scan.next_at);
+  }
+  return 'Ostatnie sprawdzenie: '+(scan.checked_at?formatDate(scan.checked_at):'brak')+
+    '. Kolejne: '+formatDate(scan.next_at);
+}
+
+function renderScanStatuses(data) {
+  const {scans,searchAvailable} = data;
+  button.disabled = submitting||query.has('podglad')||!searchAvailable||!scans.length;
+  const now = Date.now();
+  const messages = scans.length ? scans.map(scan=>[scan.brand,describeScan(scan,searchAvailable,now)])
+    : [[null,'Brak marek przypisanych do wyszukiwania.']];
+  const signature = JSON.stringify(messages);
+  if (signature===scanSignature) return;
+  scanSignature = signature;
+  scanList.replaceChildren(...messages.map(([brand,message])=>{
+    const row = document.createElement('li');
+    if (brand) {
+      const title = document.createElement('strong');
+      title.textContent = brand;
+      row.append(title,' · ');
+    }
+    row.append(message);
+    return row;
+  }));
+}
+
+async function refreshResults() {
+  if (refreshing) return;
+  refreshing = true;
+  try {
+    const data = await api();
+    element('refresh-error').textContent = '';
+    if (initialLoad) {
+      renderPanelTabs(navigation,data.role,'wiecej',panelRoute);
+      if (data.role==='manager') renderManager(data);
+      initialLoad = false;
+    }
+    renderScanStatuses(data);
+    const results = data.role==='manager'?data.own:{brands:data.brands,items:data.items};
+    const signature = JSON.stringify(results);
+    if (signature===resultSignature) return;
+    resultSignature = signature;
+    if (data.role==='manager') renderOwnLeads(results);
+    else {
+      element('items').replaceChildren();
+      renderSeller(results);
+    }
+  } catch(error) {
+    element(initialLoad?'status':'refresh-error').textContent = error.message;
+  } finally { refreshing = false; }
 }
 
 button.addEventListener('click',async ()=>{
+  submitting = true;
   button.disabled = true;
   searchStatus.textContent = 'Zlecanie wyszukiwania…';
   try {
     const {queued} = await api({method:'POST',headers:{'Content-Type':'application/json'},body:'{}'},
       '/api/social-leads/search?'+query);
     searchStatus.textContent = queued
-      ? 'Wyszukiwanie zlecone. Lista odświeża się automatycznie.'
+      ? 'Dodano wyszukiwanie do kolejki.'
       : 'Marki były właśnie sprawdzane lub już czekają na wyszukiwanie.';
-    clearInterval(refreshTimer);
-    refreshTimer = setInterval(refreshResults,10000);
-    setTimeout(()=>{clearInterval(refreshTimer);button.disabled=false;searchStatus.textContent='';},60000);
-  } catch(error) {
-    searchStatus.textContent = error.message;
+  } catch(error) { searchStatus.textContent = error.message; }
+  finally {
+    submitting = false;
     button.disabled = false;
+    refreshResults();
   }
 });
 
-api().then(data=>{
-  if (data.role==='manager') renderManager(data);
-  else renderSeller(data);
-  button.disabled = query.has('podglad');
-}).catch(error=>{element('status').textContent=error.message;});
+refreshResults();
+setInterval(()=>{if (!document.hidden) refreshResults();},5000);
+document.addEventListener('visibilitychange',()=>{if (!document.hidden) refreshResults();});
