@@ -1,0 +1,3 @@
+streamlit>=1.40,<2
+rembg[cpu]>=2.0.65,<3
+Pillow>=11,<13
