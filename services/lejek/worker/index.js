@@ -416,6 +416,13 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       : await list(db,`SELECT DISTINCT b.brand FROM social_lead_brands b JOIN accounts a ON a.id=b.person
         WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
         AND NOT EXISTS (SELECT 1 FROM archived_users u WHERE u.email=a.email)`,JSON.stringify([...managedSalons]));
+    const fleet=async()=>{
+      if (!brandScope.length) return null;
+      const now=new Date().toISOString();
+      const status=await db.prepare('SELECT checked_at,failed FROM fleet_lead_scan WHERE id=1').bind().first();
+      const items=await list(db,'SELECT * FROM fleet_leads WHERE deadline>? ORDER BY deadline LIMIT 40',now);
+      return {status,items};
+    };
     const scanStatuses=async()=>list(db,`SELECT scope.value AS brand,s.checked_at,s.next_at,
         p.state,p.changed_at,p.result_count,p.new_count,p.unavailable_sources
       FROM json_each(?) scope
@@ -445,10 +452,10 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
         LEFT JOIN social_lead_scans s USING(brand) WHERE b.person=? ORDER BY b.brand`,user.id);
       const items=await list(db,`SELECT l.* FROM social_leads l
         JOIN social_lead_brands b USING(brand) WHERE b.person=? AND l.published_at>=?
-        ORDER BY l.published_at DESC LIMIT 50`,user.id,new Date(Date.now()-72*3600000).toISOString());
+        ORDER BY l.published_at DESC LIMIT 100`,user.id,new Date(Date.now()-30*86400000).toISOString());
       return {brands,items:items.map(({details,...item})=>({...item,...JSON.parse(details)}))};
     };
-    if (request.method==='GET'&&role==='seller') return json({role,...await personalLeads(),scans:await scanStatuses(),searchAvailable:!!env.webAssist});
+    if (request.method==='GET'&&role==='seller') return json({role,...await personalLeads(),scans:await scanStatuses(),fleet:await fleet(),searchAvailable:!!env.webAssist});
     if (role!=='manager') return json({error:'Marki przypisuje kierownik.'},403);
     const team=await list(db,`SELECT a.id,a.name,a.salon FROM accounts a
       WHERE ${accountRole('a','seller')} AND a.salon IN (SELECT value FROM json_each(?))
@@ -460,7 +467,7 @@ async function handle(request, env, buildDailyReport=false, expectedDraft=undefi
       const phrases=await list(db,`SELECT person,phrase FROM social_lead_phrases
         WHERE person IN (SELECT value FROM json_each(?)) ORDER BY phrase`,JSON.stringify(team.map(row=>row.id)));
       const own=roles.includes('seller')?await personalLeads():null;
-      return json({role,own,scans:await scanStatuses(),searchAvailable:!!env.webAssist,team:team.map(person=>({...person,
+      return json({role,own,scans:await scanStatuses(),fleet:await fleet(),searchAvailable:!!env.webAssist,team:team.map(person=>({...person,
         brands:assignments.filter(row=>row.person===person.id).map(row=>row.brand),
         phrases:phrases.filter(row=>row.person===person.id).map(row=>row.phrase)
       }))});

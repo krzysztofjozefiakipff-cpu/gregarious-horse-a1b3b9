@@ -17,8 +17,8 @@ async function api(options,url=endpoint) {
 
 function renderSeller({brands,items},status=element('status')) {
   const latest = brands.map(row=>row.checked_at).filter(Boolean).sort().at(-1);
-  const results = items.length ? 'Zapytania z ostatnich 72 godzin.'
-    : latest ? 'Brak zweryfikowanych zapytań z ostatnich 72 godzin.' : 'Oczekiwanie na pierwsze wyszukiwanie.';
+  const results = items.length ? 'Zapytania z ostatnich 30 dni.'
+    : latest ? 'Brak zweryfikowanych zapytań z ostatnich 30 dni.' : 'Oczekiwanie na pierwsze wyszukiwanie.';
   const updated = latest ? ' Ostatnie wyszukiwanie: '+new Date(latest).toLocaleString('pl-PL')+'.' : '';
   status.textContent = brands.length
     ? `Marki: ${brands.map(row=>row.brand).join(', ')}. ${results}${updated}`
@@ -97,6 +97,7 @@ let refreshing = false;
 let scanSignature;
 let resultSignature;
 let initialLoad = true;
+let fleetSignature;
 
 const formatDate = value => new Date(value).toLocaleString('pl-PL',{
   dateStyle:'short',timeStyle:'short',timeZone:'Europe/Warsaw'
@@ -140,6 +141,34 @@ function renderScanStatuses(data) {
   }));
 }
 
+function renderFleet(fleet) {
+  const signature = JSON.stringify(fleet);
+  if (signature===fleetSignature) return;
+  fleetSignature = signature;
+  element('fleet').hidden = !fleet;
+  if (!fleet) return;
+  const {status,items} = fleet;
+  const checked = status?.checked_at ? ' Sprawdzono: '+formatDate(status.checked_at)+'.' : '';
+  element('fleet-status').textContent = (status?.failed
+    ? 'Nie udało się odświeżyć BZP. Pokazujemy ostatnio pobrane ogłoszenia.'
+    : !status?.checked_at ? 'Oczekiwanie na pierwsze pobranie z BZP.'
+      : (items.length?'Przed ofertą sprawdź parametry, aktualny termin i wymagania zamawiającego.':'Brak ogłoszeń z przyszłym terminem wg BZP.'))+checked;
+  element('fleet-items').replaceChildren(...items.map(item=>{
+    const card = document.createElement('article');
+    const title = document.createElement('h2');
+    title.textContent = item.title;
+    const meta = document.createElement('p');
+    meta.textContent = [item.buyer,item.city,'Termin wg ogłoszenia: '+formatDate(item.deadline)].filter(Boolean).join(' · ');
+    const link = document.createElement('a');
+    link.href = 'https://ezamowienia.gov.pl/mo-client-board/bzp/notice-details/'+encodeURIComponent(item.notice_number);
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    link.textContent = 'Otwórz ogłoszenie BZP';
+    card.append(title,meta,link);
+    return card;
+  }));
+}
+
 async function refreshResults() {
   if (refreshing) return;
   refreshing = true;
@@ -152,6 +181,7 @@ async function refreshResults() {
       initialLoad = false;
     }
     renderScanStatuses(data);
+    renderFleet(data.fleet);
     const results = data.role==='manager'?data.own:{brands:data.brands,items:data.items};
     const signature = JSON.stringify(results);
     if (signature===resultSignature) return;
