@@ -2790,10 +2790,11 @@ function mobileLink(route,label) {
   return link;
 }
 
+const toolsModule=['narzedzia','Narzędzia','settings'];
 const salonLifeModule=['z-zycia-salonu','Z życia salonu','chat'];
 const sellerModules=[
   ['dzisiaj','Dzisiaj','calendar'],['wyniki','Wpis dzienny','clipboard'],['plan','Wyniki','bars'],
-  ['kalendarz-pracy','Kalendarz pracy','clock'],['lekcja','Lekcja na dziś','book'],['narzedzia','Narzędzia','settings'],salonLifeModule
+  ['kalendarz-pracy','Kalendarz pracy','clock'],['lekcja','Lekcja na dziś','book'],toolsModule,salonLifeModule
 ];
 
 function renderMoreMenu(host,modules) {
@@ -2804,13 +2805,7 @@ function renderMoreMenu(host,modules) {
   host.dataset.modules=signature;
   host.replaceChildren(...modules.map(([route,label,icon])=>{
     const external=route===salonLifeModule[0];
-    const tools=route==='narzedzia'&&data.role!=='seller';
     const link=external?document.createElement('a'):mobileLink(route,label);
-    if (tools) {
-      link.removeAttribute('data-panel-route');
-      link.href='#narzedzia';
-      link.onclick=event=>{event.preventDefault();openAccountTools();};
-    }
     if (external) link.href='/z-zycia-salonu.html?'+params;
     const tile=document.createElement('span');
     tile.className='module-menu-icon';
@@ -2823,6 +2818,7 @@ function renderMoreMenu(host,modules) {
 }
 
 const managementFunctions={
+  'narzedzia': toolsModule.slice(1),
   'wykonanie': ['Realizacja planów','target'],
   'odprawa-dzienna': ['Dzisiaj','clipboard'],
   'raporty': ['Raporty zarządcze','report'],
@@ -2836,13 +2832,14 @@ const managementFunctions={
   'dane-dealera': ['Dane dealera','card','admin-settings-block','dealer-settings']
 };
 const managementFunctionOrder={
-  manager:['odprawa-dzienna','wykonanie','raporty','plany-salonow','zespol','kalendarz-pracy','lekcja','historia-planow',
+  manager:['odprawa-dzienna','wykonanie','raporty','plany-salonow','zespol','kalendarz-pracy','narzedzia','lekcja','historia-planow',
     'konta-uzytkownikow','dane-dealera'],
-  group:['wykonanie','raporty','plany-salonow','historia-planow','zespol','kalendarz-pracy','konta-uzytkownikow',
+  group:['wykonanie','raporty','plany-salonow','historia-planow','zespol','kalendarz-pracy','narzedzia','konta-uzytkownikow',
     'dodaj-salon','lekcja','dane-dealera']
 };
 
 const adminModules=[
+  toolsModule,
   ['konta-uzytkownikow','Konta użytkowników','people'],
   ['salony','Salony kierowników','building','admin-salons-block'],
   ['grupy','Grupy dealerskie','layers','admin-groups-block'],
@@ -2885,12 +2882,13 @@ function selectRoleFunction(routes) {
   const [label,,blockId,settingId]=details(active)??[];
   const nav=$('#management-mobile-nav');
   const primaryRoutes=new Set(mobileTabs[data.role].map(([route])=>route));
-  nav.classList.toggle('persistent-panel-nav',!primaryRoutes.has(active));
+  nav.classList.toggle('persistent-panel-nav',!primaryRoutes.has(active)&&active!=='narzedzia');
   renderPanelTabs(nav,data.role,active);
   $('#management-more').hidden=active!=='wiecej';
+  $('#management-tools').hidden=active!=='narzedzia';
   if (active==='wiecej') {
     const modules=routes.map(route=>[route,...details(route).slice(0,2)]);
-    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],salonLifeModule]);
+    renderMoreMenu($('#management-more-links'),[...modules,salonLifeModule]);
   }
   const buttons=$('#role-function-buttons');
   const select=$('#role-function-select');
@@ -2973,15 +2971,18 @@ function selectManagementView() {
   if (!preview) {
     const nav=$('#management-mobile-nav');
     nav.classList.toggle('persistent-panel-nav',Boolean(location.hash)&&
-      !mobileTabs.admin.some(([id])=>id===route));
+      route!=='narzedzia'&&!mobileTabs.admin.some(([id])=>id===route));
     renderPanelTabs(nav,'admin',route);
   }
   $('#management-more').hidden=!more;
+  const tools=route==='narzedzia';
+  $('#management-tools').hidden=!tools;
+  $('#management-tools-link').setAttribute('aria-current',tools?'page':'false');
   if (more) {
     const modules=[...adminModules];
     if (!adminBackfill.hidden) modules.push(['zalegle-aktywnosci','Zaległe aktywności','clipboard']);
     if (adminPreviewBars.some(id=>!$('#'+id).hidden)) modules.push(['podglad-paneli','Podgląd paneli','eye']);
-    renderMoreMenu($('#management-more-links'),[...modules,['narzedzia','Narzędzia','settings'],salonLifeModule]);
+    renderMoreMenu($('#management-more-links'),[...modules,salonLifeModule]);
   }
   const toolsTitle=$('#admin-tools-title');
   if (route==='zalegle-aktywnosci'&&!adminBackfill.hidden) {
@@ -3018,11 +3019,11 @@ function selectManagementView() {
   $('#management-team').setAttribute('aria-current',team?'page':'false');
   salonPlans.hidden=!['group','manager'].includes(data?.role);
   if (!salonPlans.hidden&&!salonPlanMonth.value) salonPlanMonth.value=data.today.slice(0,7);
-  $('#performance-view').hidden=administration||team||accounts||more||['podglad-paneli','zalegle-aktywnosci'].includes(route);
+  $('#performance-view').hidden=administration||team||accounts||more||tools||['podglad-paneli','zalegle-aktywnosci'].includes(route);
   if (!preview) $('#performance-title').textContent=route==='historia-planow'?moduleLabel:'Wykonanie planu';
   $('#user-accounts-view').hidden=!accounts;
   $('#administration-view').hidden=!administration;
-  $('#management-performance').setAttribute('aria-current',administration||team||accounts?'false':'page');
+  $('#management-performance').setAttribute('aria-current',administration||team||accounts||more||tools?'false':'page');
   $('#management-accounts').setAttribute('aria-current',accounts?'page':'false');
   $('#management-admin').setAttribute('aria-current',administration?'page':'false');
   $('#management-more-link').setAttribute('aria-current',more?'page':'false');
@@ -3536,8 +3537,8 @@ function selectSellerTab() {
   const lessonHost=active==='lekcja'?$('#seller-lesson'):$('.daily-inspiration');
   if (lesson.parentElement!==lessonHost) lessonHost.append(lesson);
   const nav=$('#seller-mobile-nav');
-  nav.classList.toggle('persistent-panel-nav',['wiecej','wyniki','kalendarz-pracy','lekcja','narzedzia'].includes(active));
-  renderPanelTabs(nav,'seller',active==='wyniki'?'dzisiaj':active==='narzedzia'?'wiecej':active);
+  nav.classList.toggle('persistent-panel-nav',['wiecej','wyniki','kalendarz-pracy','lekcja'].includes(active));
+  renderPanelTabs(nav,'seller',active==='wyniki'?'dzisiaj':active);
   for (const link of links) {
     if (link.dataset.sellerTab===active) link.setAttribute('aria-current','page');
     else link.removeAttribute('aria-current');

@@ -19,7 +19,7 @@
           <label id="account-role-field" for="account-role" hidden>Aktywna rola
             <select id="account-role"></select>
           </label>
-          <button type="button" id="account-tools-open" aria-haspopup="dialog">Narzędzia</button>
+          <button type="button" id="account-tools-open" aria-haspopup="dialog" hidden>Narzędzia</button>
           <button type="button" id="feedback-open" aria-haspopup="dialog" hidden>Zgłoś błąd lub pomysł</button>
           <button type="button" id="feedback-inbox-open" aria-haspopup="dialog" hidden>Zgłoszenia użytkowników</button>
           <button type="button" id="department-menu-open" hidden>Zespół działu</button>
@@ -48,13 +48,22 @@
       <ul id="communication-event-list"></ul>
     </details>
     <ul id="communication-list"></ul>
-    <details id="communication-compose">
+    <details id="communication-compose" hidden>
       <summary>Nowa wiadomość</summary>
       <form id="communication-send">
-        <label>Odbiorca <select name="destination" required></select></label>
+        <label>Do kogo piszesz?
+          <select name="audienceType" required></select>
+        </label>
+        <label id="communication-search-label">Szukaj odbiorcy
+          <input type="search" name="recipientSearch" autocomplete="off">
+        </label>
+        <label><span id="communication-recipient-label">Odbiorca</span>
+          <select name="destination" required></select>
+        </label>
+        <p id="communication-recipient-empty" role="status" hidden>Brak odbiorców pasujących do wyszukiwania.</p>
         <label>Temat <input name="title" maxlength="100" required></label>
         <label>Wiadomość <textarea name="message" maxlength="4000" rows="4" required></textarea></label>
-        <button>Wyślij</button>
+        <button type="submit">Wyślij</button>
       </form>
     </details>
   </div>

@@ -42,6 +42,9 @@ function setCommunicationRole(role) {
   communicationButton.hidden=!role;
   if (communicationRole===role) return;
   communicationRole=role;
+  communicationSend.reset();
+  communicationSend.elements.audienceType.replaceChildren();
+  communicationNode('compose').hidden=true;
   departmentMenu.hidden=true;
   if (departmentAdmin) departmentAdmin.hidden=role!=='group';
   communicationRevision++;
@@ -49,11 +52,72 @@ function setCommunicationRole(role) {
   void updateCommunicationCount();
 }
 
+const communicationRecipientTypes=[
+  ['direct','Użytkownik','Wybierz użytkownika'],
+  ['salon','Cały salon','Wybierz salon'],
+  ['group','Cała grupa dealerska','Wybierz grupę dealerską'],
+  ['department','Dział','Wybierz dział']
+];
+let communicationRecipients={};
+
+function setCommunicationRecipients({contacts,departments,announcements}) {
+  const {audienceType,recipientSearch}=communicationSend.elements;
+  const previousType=audienceType.value;
+  communicationRecipients={
+    direct:contacts.map(({name,salon,groupName,contact})=>({
+      label:[name,salon,groupName].filter(Boolean).join(' · '),
+      payload:{kind:'direct',recipient:contact}
+    })),
+    department:departments.map(({groupName,department,name,type,salon})=>({
+      label:[name,salon??(type==='carwash'?'Bez przypisanego salonu':groupName)].join(' · '),
+      payload:{kind:'department',department,group:groupName}
+    })),
+    salon:[],
+    group:[]
+  };
+  for (const {scope,name} of announcements) {
+    communicationRecipients[scope].push({label:name,payload:{kind:'announcement',scope,audience:name}});
+  }
+  const available=communicationRecipientTypes.filter(([type])=>communicationRecipients[type].length);
+  audienceType.replaceChildren(...available.map(([type,label])=>new Option(label,type)));
+  if (available.some(([type])=>type===previousType)) audienceType.value=previousType;
+  else recipientSearch.value='';
+  communicationNode('compose').hidden=!available.length;
+  renderCommunicationRecipients();
+}
+
+function normalizeRecipientSearch(value) {
+  return value.toLocaleLowerCase('pl').normalize('NFD').replace(/\p{M}/gu,'').replaceAll('ł','l');
+}
+
+function renderCommunicationRecipients() {
+  const {audienceType,recipientSearch,destination}=communicationSend.elements;
+  const recipients=communicationRecipients[audienceType.value]??[];
+  const [,label,placeholder]=communicationRecipientTypes.find(([type])=>type===audienceType.value)??[];
+  const terms=normalizeRecipientSearch(recipientSearch.value.trim()).split(/\s+/);
+  const selected=destination.value;
+  const options=recipients.filter(({label})=>terms.every(term=>normalizeRecipientSearch(label).includes(term)))
+    .sort((a,b)=>a.label.localeCompare(b.label,'pl'))
+    .map(({label,payload})=>new Option(label,JSON.stringify(payload)));
+  destination.replaceChildren(new Option(placeholder??'Wybierz odbiorcę',''),...options);
+  if (options.some(option=>option.value===selected)) destination.value=selected;
+  communicationNode('recipient-label').textContent=label??'Odbiorca';
+  communicationNode('search-label').hidden=recipients.length<2&&!recipientSearch.value;
+  communicationNode('recipient-empty').hidden=Boolean(options.length)||!recipientSearch.value.trim();
+}
+
+communicationSend.elements.audienceType.onchange=()=>{
+  communicationSend.elements.recipientSearch.value='';
+  renderCommunicationRecipients();
+};
+communicationSend.elements.recipientSearch.oninput=renderCommunicationRecipients;
+
 async function showCommunicationInbox() {
   const revision=++communicationRevision;
   communicationThread=null;
   communicationNode('thread').hidden=true;
   communicationNode('inbox').hidden=false;
+  communicationNode('compose').hidden=true;
   communicationStatus.textContent='Wczytuję skrzynkę…';
   try {
     const data=await communicationRequest();
@@ -87,15 +151,7 @@ async function showCommunicationInbox() {
       row.append(link);
       return row;
     }));
-    const destinations=communicationSend.elements.destination;
-    const selected=destinations.value;
-    const options=[...data.contacts.map(person=>new Option(person.name+' · '+(person.salon||person.groupName||''),JSON.stringify({kind:'direct',recipient:person.contact}))),
-      ...data.departments.map(({groupName,department,name,type,salon})=>
-        new Option([name,salon??(type==='carwash'?'Bez przypisanego salonu':groupName)].join(' · '),JSON.stringify({kind:'department',department,group:groupName}))),
-      ...data.announcements.map(({scope,name})=>new Option((scope==='group'?'Cała grupa · ':'Cały salon · ')+name,JSON.stringify({kind:'announcement',scope,audience:name})))];
-    destinations.replaceChildren(new Option('Wybierz odbiorcę',''),...options);
-    if (options.some(option=>option.value===selected)) destinations.value=selected;
-    communicationNode('compose').hidden=!options.length;
+    setCommunicationRecipients(data);
     communicationStatus.textContent=data.inbox.length?'':'Brak wiadomości.';
     void updateCommunicationCount();
   } catch(error) { if (revision===communicationRevision) communicationStatus.textContent=error.message; }
@@ -161,6 +217,7 @@ communicationSend.onsubmit=event=>{
   if (!destination.value) return;
   void submitCommunication(communicationSend,{action:'send',...JSON.parse(destination.value),title:title.value,message:message.value},result=>{
     communicationSend.reset();
+    renderCommunicationRecipients();
     return showCommunicationThread(result.thread).then(()=>{
       if (communicationDialog.open&&communicationThread===result.thread&&!communicationStatus.textContent) {
         communicationStatus.textContent='Wiadomość została wysłana w aplikacji.';

@@ -40,6 +40,7 @@ function renderAccountHeader({role,roles,accountHeader},preview=null) {
   currentRole.hidden=roles.length>1;
   currentRole.textContent=accountRoleNames[role]??'';
   headerRolePicker.value=role;
+  accountToolsOpen.hidden=!isStaffPanelRole(role);
   headerRolePicker.onchange=()=>{
     const next=headerRolePicker.value;
     const params=new URLSearchParams({role:next});
@@ -430,7 +431,8 @@ function openAccountTools() {
   accountMenu.open=false;
   if (!accountToolsDialog.open) accountToolsDialog.showModal();
 }
-document.getElementById("account-tools-open").onclick=openAccountTools;
+const accountToolsOpen=document.getElementById("account-tools-open");
+accountToolsOpen.onclick=openAccountTools;
 for (const sellerToolMenu of document.querySelectorAll(".tools-menu")) {
   const sellerToolFrame=sellerToolMenu.nextElementSibling;
   let sellerToolResize;

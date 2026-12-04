@@ -102,7 +102,7 @@ function panelIcon(name) {
 }
 
 function renderPanelTabs(nav,role,active,hrefForRoute) {
-  const tabs=[...mobileTabs[role],['wiecej','Więcej','more']];
+  const tabs=[...mobileTabs[role],['narzedzia','Narzędzia','settings'],['wiecej','Więcej','more']];
   if (nav.dataset.role!==role) {
     nav.dataset.role=role;
     nav.replaceChildren(...tabs.map(([route,label,icon])=>{
