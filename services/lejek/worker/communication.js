@@ -64,7 +64,7 @@ async function handleCommunication(request,url,db,user,email,preview) {
           COALESCE(a.name,'Szef grupy') AS author FROM communication_messages m
         LEFT JOIN accounts a ON a.email=m.author WHERE m.thread=?2 AND (?3 IS NULL OR m.id<?3)
         ORDER BY m.id DESC LIMIT 51`,email,thread,before);
-      return json({thread:info,messages:messages.slice(0,50).reverse(),hasOlder:messages.length>50});
+      return json({thread:info,messages:messages.slice(0,50),hasOlder:messages.length>50});
     }
     const {contacts,scopes,members,departmentAccounts}=await communicationDirectory(db,user,email);
     const departments=await list(db,`SELECT group_name AS groupName,department,type,name,manager,salon FROM communication_departments
@@ -83,11 +83,23 @@ async function handleCommunication(request,url,db,user,email,preview) {
       user.role==='group'||ownDepartments.some(office=>office.groupName===item.groupName&&office.department===item.department));
     const departmentSalons=user.role==='group'?scopes.filter(item=>item.scope==='salon').map(item=>item.name):[];
     const inbox=await list(db,`SELECT t.id,t.title,t.kind,m.created_at AS date,
+       CASE
+         WHEN t.kind='direct' THEN COALESCE((
+           SELECT a.name FROM communication_participants p
+           LEFT JOIN accounts a ON a.email=p.email WHERE p.thread=t.id AND p.email<>?1 LIMIT 1
+         ),'Użytkownik')
+         WHEN t.kind='announcement' AND t.author=?1 THEN 'Ogłoszenie'
+         WHEN t.kind='department' AND t.author=?1 THEN COALESCE((
+           SELECT d.name FROM communication_departments d WHERE d.group_name=t.group_name AND d.department=t.department
+         ),'Dział')
+         ELSE COALESCE(sender.name,'Szef grupy')
+       END AS correspondent,
        (SELECT COUNT(*) FROM communication_messages x WHERE x.thread=t.id AND x.author<>?1
          AND x.id>COALESCE(r.last_read,0)) AS unread
       FROM communication_threads t JOIN communication_messages m ON m.id=(SELECT MAX(id) FROM communication_messages WHERE thread=t.id)
+      LEFT JOIN accounts sender ON sender.email=t.author
       LEFT JOIN communication_reads r ON r.thread=t.id AND r.email=?1
-      WHERE ${access} ORDER BY (unread>0) DESC,m.id DESC LIMIT 100`,...scope);
+      WHERE ${access} ORDER BY m.id DESC LIMIT 100`,...scope);
     const events=await list(db,`SELECT id,kind,subject,read_at IS NULL AS unread FROM communication_events
       WHERE person=? ORDER BY unread DESC,id DESC LIMIT 50`,user.id??null);
     return json({inbox,events,contacts:contacts.map(({email:contact,name,salon,groupName})=>({contact,name,salon,groupName})),groups,

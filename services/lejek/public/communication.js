@@ -43,6 +43,7 @@ function setCommunicationRole(role) {
   if (communicationRole===role) return;
   communicationRole=role;
   communicationSend.reset();
+  communicationSend.elements.destination.value='';
   communicationSend.elements.audienceType.replaceChildren();
   communicationNode('compose').hidden=true;
   departmentMenu.hidden=true;
@@ -94,23 +95,48 @@ function renderCommunicationRecipients() {
   const {audienceType,recipientSearch,destination}=communicationSend.elements;
   const recipients=communicationRecipients[audienceType.value]??[];
   const [,label,placeholder]=communicationRecipientTypes.find(([type])=>type===audienceType.value)??[];
-  const terms=normalizeRecipientSearch(recipientSearch.value.trim()).split(/\s+/);
-  const selected=destination.value;
-  const options=recipients.filter(({label})=>terms.every(term=>normalizeRecipientSearch(label).includes(term)))
-    .sort((a,b)=>a.label.localeCompare(b.label,'pl'))
-    .map(({label,payload})=>new Option(label,JSON.stringify(payload)));
-  destination.replaceChildren(new Option(placeholder??'Wybierz odbiorcę',''),...options);
-  if (options.some(option=>option.value===selected)) destination.value=selected;
+  const selected=recipients.find(({payload})=>JSON.stringify(payload)===destination.value);
+  const suggestions=communicationNode('suggestions');
   communicationNode('recipient-label').textContent=label??'Odbiorca';
-  communicationNode('search-label').hidden=recipients.length<2&&!recipientSearch.value;
-  communicationNode('recipient-empty').hidden=Boolean(options.length)||!recipientSearch.value.trim();
+  recipientSearch.placeholder=placeholder??'Wybierz odbiorcę';
+  if (selected) recipientSearch.value=selected.label;
+  else destination.value='';
+  recipientSearch.setCustomValidity(!selected&&recipientSearch.value?'Wybierz odbiorcę z podpowiedzi.':'');
+  if (selected) {
+    suggestions.hidden=true;
+    communicationNode('recipient-empty').hidden=true;
+    return;
+  }
+  const terms=normalizeRecipientSearch(recipientSearch.value.trim()).split(/\s+/);
+  const matches=recipients.filter(({label})=>terms.every(term=>normalizeRecipientSearch(label).includes(term)))
+    .sort((a,b)=>a.label.localeCompare(b.label,'pl'));
+  suggestions.replaceChildren(...matches.map(({label,payload})=>{
+    const row=document.createElement('li');
+    const button=document.createElement('button');
+    button.type='button';
+    button.className='secondary';
+    button.textContent=label;
+    button.onclick=()=>{
+      destination.value=JSON.stringify(payload);
+      renderCommunicationRecipients();
+      communicationSend.elements.title.focus();
+    };
+    row.append(button);
+    return row;
+  }));
+  suggestions.hidden=!matches.length;
+  communicationNode('recipient-empty').hidden=Boolean(matches.length)||!recipientSearch.value.trim();
 }
 
 communicationSend.elements.audienceType.onchange=()=>{
   communicationSend.elements.recipientSearch.value='';
+  communicationSend.elements.destination.value='';
   renderCommunicationRecipients();
 };
-communicationSend.elements.recipientSearch.oninput=renderCommunicationRecipients;
+communicationSend.elements.recipientSearch.oninput=()=>{
+  communicationSend.elements.destination.value='';
+  renderCommunicationRecipients();
+};
 
 async function showCommunicationInbox() {
   const revision=++communicationRevision;
@@ -128,7 +154,9 @@ async function showCommunicationInbox() {
       const button=document.createElement('button');
       button.type='button';
       button.className='secondary';
-      button.textContent=displayAppText(item.title)+(item.unread?' · Nowe: '+item.unread:'');
+      const correspondent=document.createElement('strong');
+      correspondent.textContent=displayAppText(item.correspondent,'Rozmówca');
+      button.append(correspondent,displayAppText(item.title)+(item.unread?' · Nowe: '+item.unread:''));
       button.onclick=()=>void showCommunicationThread(item.id);
       row.append(button);
       return row;
@@ -164,7 +192,7 @@ async function showCommunicationThread(id,before) {
     const data=await communicationRequest(before?{thread:id,before}:{thread:id});
     if (revision!==communicationRevision||!communicationDialog.open) return;
     communicationThread=id;
-    communicationBefore=data.messages[0]?.id;
+    communicationBefore=data.messages.at(-1)?.id;
     communicationOlder.hidden=!data.hasOlder;
     communicationNode('inbox').hidden=true;
     communicationNode('thread').hidden=false;
@@ -181,18 +209,18 @@ async function showCommunicationThread(id,before) {
       return row;
     });
     const list=communicationNode('messages');
-    if (before) list.prepend(...messages);
+    if (before) list.append(...messages);
     else list.replaceChildren(...messages);
     communicationStatus.textContent='';
     if (!before&&data.messages.length) {
-      await communicationRequest({},{action:'read',thread:id,last:data.messages.at(-1).id});
+      await communicationRequest({},{action:'read',thread:id,last:data.messages[0].id});
       void updateCommunicationCount();
     }
   } catch(error) { if (revision===communicationRevision) communicationStatus.textContent=error.message; }
 }
 
 async function submitCommunication(form,body,done) {
-  const button=form.querySelector('button');
+  const button=form.querySelector('button[type="submit"]');
   button.disabled=true;
   communicationStatus.textContent='';
   try { await done(await communicationRequest({},body)); }
@@ -217,6 +245,7 @@ communicationSend.onsubmit=event=>{
   if (!destination.value) return;
   void submitCommunication(communicationSend,{action:'send',...JSON.parse(destination.value),title:title.value,message:message.value},result=>{
     communicationSend.reset();
+    communicationSend.elements.destination.value='';
     renderCommunicationRecipients();
     return showCommunicationThread(result.thread).then(()=>{
       if (communicationDialog.open&&communicationThread===result.thread&&!communicationStatus.textContent) {

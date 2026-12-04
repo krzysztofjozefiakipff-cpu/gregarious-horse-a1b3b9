@@ -54,12 +54,11 @@
         <label>Do kogo piszesz?
           <select name="audienceType" required></select>
         </label>
-        <label id="communication-search-label">Szukaj odbiorcy
-          <input type="search" name="recipientSearch" autocomplete="off">
+        <label><span id="communication-recipient-label">Szukaj odbiorcy</span>
+          <input type="search" name="recipientSearch" autocomplete="off" required aria-controls="communication-suggestions">
         </label>
-        <label><span id="communication-recipient-label">Odbiorca</span>
-          <select name="destination" required></select>
-        </label>
+        <input type="hidden" name="destination">
+        <ul id="communication-suggestions" aria-label="Podpowiedzi odbiorców" hidden></ul>
         <p id="communication-recipient-empty" role="status" hidden>Brak odbiorców pasujących do wyszukiwania.</p>
         <label>Temat <input name="title" maxlength="100" required></label>
         <label>Wiadomość <textarea name="message" maxlength="4000" rows="4" required></textarea></label>
@@ -74,7 +73,7 @@
     <ol id="communication-messages"></ol>
     <form id="communication-reply">
       <label>Odpowiedź <textarea name="message" maxlength="4000" rows="3" required></textarea></label>
-      <button>Wyślij odpowiedź</button>
+      <button type="submit">Wyślij odpowiedź</button>
     </form>
   </section>
 </dialog>
@@ -100,6 +99,9 @@
 #communication-messages li[data-own="true"] { background:var(--highlight); }
 #communication-messages p { white-space:pre-wrap; overflow-wrap:anywhere; margin:4px 0 0; }
 #communication-dialog details { margin:10px 0; padding:8px; border:1px solid var(--panel-border); border-radius:10px; }
+#communication-suggestions { max-height:12rem; overflow:auto; margin:0; }
+#communication-suggestions button, #communication-list button { width:100%; text-align:left; }
+#communication-list button strong { display:block; }
 #communication-dialog summary { cursor:pointer; font-weight:700; }
 :is(#communication-dialog,#department-settings) form:not([method="dialog"]), :is(#communication-dialog,#department-settings) label { display:grid; gap:6px; min-width:0; }
 #communication-dialog form:not([method="dialog"]) { margin-top:8px; }
