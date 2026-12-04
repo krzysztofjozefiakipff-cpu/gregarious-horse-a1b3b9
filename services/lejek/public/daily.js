@@ -3995,17 +3995,27 @@ async function run(operation) {
   } finally {busy=false;}
 }
 $('#resolve').onclick=()=>{showTodayEntry=false;renderSeller();$('#rows .active-source input')?.focus();};
-$('#entry').onsubmit=event=>{
+const entryForm=$('#entry');
+const entryApproval=$('#entry-approval');
+$('#entry-approval-confirm').onclick=()=>{
+  entryForm.requestSubmit($('#approve-day'));
+};
+entryForm.onsubmit=event=>{
   event.preventDefault();
-  if(data?.role!=='seller'||busy||$('#save').disabled) return;
+  if (data?.role!=='seller'||busy||$('#save').disabled) return;
   const day=$('#entry-date').dateTime;
   const draft=event.submitter!==$('#approve-day');
-  if (!draft&&!confirm('Czy na pewno chcesz zatwierdzić dzień '+dateLabel(day)+'? Po zatwierdzeniu edycja wartości będzie zablokowana.')) return;
+  if (!draft&&!entryApproval.open) {
+    $('#entry-approval-title').textContent='Zatwierdzić dzień '+dateLabel(day)+'?';
+    entryApproval.showModal();
+    return;
+  }
   const rows=sources.map((_,r)=>{
     const row=Array(11).fill(0);
-    for (const [index] of columns) row[index]=Number(event.target.elements['v'+r+'_'+index].value);
+    for (const [index] of columns) row[index]=Number(entryForm.elements['v'+r+'_'+index].value);
     return row;
   });
+  if (!draft) entryApproval.close();
   run(()=>api('/api/daily',{person:data.sellers[0].id,day,rows,draft}));
 };
 function readBrandLogo(file) {
