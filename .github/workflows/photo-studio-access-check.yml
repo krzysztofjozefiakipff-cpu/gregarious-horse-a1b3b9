@@ -1,0 +1,40 @@
+name: Photo Studio access prerequisites
+on:
+  push:
+    branches: [prototype/carvamo-photo-studio]
+    paths: ['.github/workflows/photo-studio-access-check.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    environment: ovh-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check DNS and server capabilities
+        env:
+          SSH_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          HOST_KEY: ${{ secrets.OVH_SSH_HOST_KEY }}
+        run: |
+          set -eu
+          getent ahostsv4 studio.carvamo.com || true
+          install -d -m 700 ~/.ssh
+          test -n "$SSH_KEY"
+          test -n "$HOST_KEY"
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/studio
+          chmod 600 ~/.ssh/studio
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'sh -s' <<'REMOTE'
+          set -eu
+          curl -fsS http://127.0.0.1:18501/_stcore/health
+          echo
+          for cmd in nginx caddy certbot htpasswd; do
+            command -v "$cmd" || true
+          done
+          echo "Proxy configuration filenames:"
+          ls /etc/nginx/sites-enabled /etc/nginx/conf.d 2>/dev/null || true
+          echo "Available delegated privileges:"
+          sudo -n -l 2>/dev/null || true
+          echo "Existing studio config:"
+          test ! -e /etc/nginx/sites-enabled/studio.carvamo.com || echo "Studio config already exists"
+          REMOTE
