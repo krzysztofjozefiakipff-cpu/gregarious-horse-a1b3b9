@@ -1,3 +1,4 @@
+import {refreshFleetLeads} from './scripts/fleet-leads.mjs';
 import {scanSocialLeads} from './scripts/social-leads.mjs';
 import {createAssistant,createTranscriber,createWebAssistant,createModerator,createFoxSpeech} from './scripts/assistant.mjs';
 import {execFile,spawn} from 'node:child_process';
@@ -68,6 +69,10 @@ try {
   }
   if (!database.prepare("SELECT 1 FROM pragma_table_info('social_lead_scan_progress') WHERE name='unavailable_sources'").get()) {
     database.exec(readFileSync('drizzle/0049_social_lead_coverage.sql','utf8'));
+    database.exec('UPDATE social_lead_scans SET next_at=0');
+  }
+  if (!database.prepare("SELECT 1 FROM sqlite_schema WHERE name='fleet_lead_scan'").get()) {
+    database.exec(readFileSync('drizzle/0050_fleet_lead_feed.sql','utf8'));
     database.exec('UPDATE social_lead_scans SET next_at=0');
   }
   database.exec('COMMIT');
@@ -560,3 +565,14 @@ if (webAssist) {
     finally { scanning = false; }
   },10000).unref();
 }
+
+let fleetScanning = false;
+async function scanFleet() {
+  if (fleetScanning) return;
+  fleetScanning = true;
+  try { await refreshFleetLeads(database); }
+  catch (error) { console.error('Fleet lead search:',error.message); }
+  finally { fleetScanning = false; }
+}
+setTimeout(scanFleet,10000).unref();
+setInterval(scanFleet,3600000).unref();

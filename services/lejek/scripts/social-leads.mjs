@@ -1,4 +1,5 @@
 const hour = 60 * 60 * 1000;
+const searchWindow = 30 * 24 * hour;
 const facebookId = /^(?:[0-9]+|pfbid[a-zA-Z0-9]+)$/;
 const facebookPostPath = /^\/(?:groups\/[^/]+\/(?:posts|permalink)|[^/]+\/(?:posts|videos)|reel)\/([^/]+)$/;
 
@@ -51,6 +52,10 @@ const canonicalPost = value => {
       'twitter.com': /^\/[^/]+\/status\/\d+/,
       'bsky.app': /^\/profile\/[^/]+\/post\/[a-z0-9]+/,
       'wykop.pl': /^\/wpis\/\d+/,
+      'biznesoferty.pl': /^\/o\/[^/]+(?:,|%2C)\d+\.html$/i,
+      'lento.pl': /^\/[^/]+,\d+\.html$/,
+      'forum.ithardware.pl': /^\/topic\/\d+-/,
+      'forum.purepc.pl': /^\/topic\/\d+-/,
       'forumsamochodowe.pl': /^\/[^/]+-vt\d+(?:-\d+)?\.htm/,
       'forum.autokacik.pl': /^\/topic\/\d+-/,
       'forum.jaecoo-klub.pl': /^\/d\/\d+(?:-[^/]+)?(?:\/\d+)?\/?$/,
@@ -66,7 +71,7 @@ const canonicalPost = value => {
       if (!/^\d+(?:\.(?:\d+|msg\d+))?$/.test(topic)) return null;
       direct.set('topic',topic);
     }
-    if (host==='forum.autokacik.pl'&&/^\d+$/.test(original.get('comment')??'')) {
+    if (['forum.autokacik.pl','forum.ithardware.pl','forum.purepc.pl'].includes(host)&&/^\d+$/.test(original.get('comment')??'')) {
       direct.set('comment',original.get('comment'));
       direct.set('do','findComment');
     }
@@ -116,7 +121,7 @@ function readSearchAnswer(answer,now) {
     if (!row||typeof row!=='object') continue;
     const url = canonicalPost(row.url);
     const date = typeof row.publishedAt==='string'?Date.parse(row.publishedAt):NaN;
-    if (!url || !evidence.has(url) || !Number.isFinite(date) || date > now || date < now - 72 * hour) continue;
+    if (!url || !evidence.has(url) || !Number.isFinite(date) || date > now || date < now - searchWindow) continue;
     const comment = facebookComment(new URL(url));
     if (row.kind==='comment' && !comment) continue;
     const clean = value => typeof value === 'string' ? value.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi,'').replace(/(?:\+?\d[ ().-]*){9,}/g,'').trim().slice(0,320) : '';
@@ -140,11 +145,12 @@ const brandModels = {
 
 const searchScopes = [
   {name:'Facebook',domains:['facebook.com'],instructions:`Najpierw szukaj w publicznie indeksowanych grupach Facebooka. Osobno wyszukaj site:facebook.com/groups nazwę marki, nazwy modeli i frazy zakupowe. Dopiero potem sprawdź publiczne strony Facebooka. Szukaj krótkich komentarzy typu „macie od ręki?” lub „poproszę o ofertę”, również gdy model wynika z tematu posta. Dla komentarza sprawdź jego własną datę i zwróć bezpośredni adres z comment_id lub reply_comment_id. Sam adres posta nie jest dowodem dla komentarza.`},
+  {name:'Ogłoszenia kupujących',instructions:`Szukaj w publicznych serwisach ogłoszeniowych i ofertach biznesowych, w tym site:biznesoferty.pl/o i site:lento.pl. Szukaj ogłoszeń dodanych przez kupującego: „kupię”, „szukam leasingu”, „poszukuję dostawcy”, „proszę o ofertę”, oraz marek i modeli. Otwórz konkretne ogłoszenie i sprawdź jego datę, bo data strony z listą wyników bywa nowsza. Pomijaj ogłoszenia sprzedających.`},
   {name:'Reddit, X, Bluesky i fora',instructions:`Szukaj niezależnie w Reddit, X, Bluesky i polskich forach (np. Wykop, Forum Samochodowe, Autokącik i fora właścicieli marki). Zmieniaj zapytania między nazwą marki, modelami i frazami zakupowymi. Uwzględnij prośby o konkretną ofertę, ceny, dostępność, leasing, raty lub flotę.`},
 ];
 
 function searchPrompt({brand,now,phrases,source}) {
-  const from = new Date(now-72*hour).toISOString();
+  const from = new Date(now-searchWindow).toISOString();
   const to = new Date(now).toISOString();
   const models = brandModels[brand.toUpperCase()];
   return `Znajdź publiczne polskojęzyczne zapytania kupujących w Polsce o nowe auta marki "${brand}", opublikowane między ${from} a ${to}.
@@ -190,7 +196,8 @@ export async function scanSocialLeads(db, search, now = Date.now()) {
       }
     }
     if (missed.length===searchScopes.length) throw new Error('Unconfirmed search response');
-    const leads = [...new Map(results.map(lead=>[lead.url,lead])).values()].slice(0,10);
+    const leads = [...new Map(results.map(lead=>[lead.url,lead])).values()]
+      .sort((a,b)=>b.publishedAt.localeCompare(a.publishedAt)).slice(0,25);
     const save = db.prepare('INSERT OR IGNORE INTO social_leads(brand,url,published_at,details) VALUES (?,?,?,?)');
     const finished = new Date().toISOString();
     db.exec('BEGIN IMMEDIATE');
@@ -201,7 +208,7 @@ export async function scanSocialLeads(db, search, now = Date.now()) {
       progress.run(brand,'done',finished,leads.length,added);
       db.prepare('UPDATE social_lead_scan_progress SET unavailable_sources=? WHERE brand=?')
         .run(missed.join(', '),brand);
-      db.prepare('DELETE FROM social_leads WHERE published_at<?').run(new Date(now-30*24*60*60*1000).toISOString());
+      db.prepare('DELETE FROM social_leads WHERE published_at<?').run(new Date(now-searchWindow).toISOString());
       db.exec('COMMIT');
     } catch (error) {
       db.exec('ROLLBACK');
