@@ -1,0 +1,59 @@
+name: Photo Studio OVH staging
+on:
+  push:
+    branches: [prototype/carvamo-photo-studio]
+    paths: ['.github/workflows/photo-studio-ovh.yml']
+permissions:
+  contents: read
+concurrency: photo-studio-ovh
+jobs:
+  deploy:
+    environment: ovh-staging
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy isolated service
+        env:
+          SSH_KEY: ${{ secrets.OVH_SSH_PRIVATE_KEY }}
+          HOST_KEY: ${{ secrets.OVH_SSH_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          test -n "$SSH_KEY"
+          test -n "$HOST_KEY"
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/studio
+          chmod 600 ~/.ssh/studio
+          printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'mkdir -p "$HOME/carvamo-photo-studio"'
+          tar -C experiments/photo-studio -czf - app.py requirements.txt batch.py | ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'tar -xzf - -C "$HOME/carvamo-photo-studio"'
+          ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'sh -s' <<'REMOTE'
+          set -eu
+          cd "$HOME/carvamo-photo-studio"
+          if docker container inspect carvamo-photo-studio >/dev/null 2>&1; then
+            echo "Existing studio container; refusing replacement"
+            exit 1
+          fi
+          cat > Dockerfile <<'EOF'
+          FROM python:3.11-slim
+          WORKDIR /app
+          RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
+          COPY requirements.txt .
+          RUN pip install --no-cache-dir -r requirements.txt
+          COPY app.py batch.py ./
+          RUN useradd -m studio
+          USER studio
+          ENV U2NET_HOME=/home/studio/.u2net OMP_NUM_THREADS=2
+          RUN python -c "from rembg import new_session; new_session('u2net')"
+          CMD ["streamlit","run","app.py","--server.address=0.0.0.0","--server.port=8501","--server.maxUploadSize=20","--browser.gatherUsageStats=false"]
+          EOF
+          docker build -t carvamo-photo-studio:prototype .
+          docker run -d --name carvamo-photo-studio --restart unless-stopped --memory=2g --cpus=1.5 --pids-limit=256 --cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1:18501:8501 carvamo-photo-studio:prototype
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18501/_stcore/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs --tail 30 carvamo-photo-studio
+          docker rm -f carvamo-photo-studio
+          exit 1
+          REMOTE
