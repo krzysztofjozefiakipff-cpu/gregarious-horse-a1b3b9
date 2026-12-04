@@ -1,0 +1,3 @@
+# CARVAMO Photo Studio AI — prototyp
+
+Niezależna aplikacja lokalna. Python 3.11: `pip install -r requirements.txt`, następnie `streamlit run app.py --server.address 127.0.0.1`. Pierwsza segmentacja pobiera model U2Net. Nie uruchamiać publicznie bez uwierzytelniania, limitów zasobów i audytu licencji modelu oraz zależności. Model ogólnego przeznaczenia może wyciąć niewłaściwy obiekt; konieczna kontrola ręczna. Brak integracji z portalem, maskowania tablic i testów jakości. Zdjęcia nie są wysyłane do zewnętrznego API obróbki. Dwa proceduralne tła i przybliżony cień. Nie zmieniać produkcji przed akceptacją.
