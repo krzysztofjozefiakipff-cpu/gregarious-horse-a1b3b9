@@ -41,9 +41,9 @@ jobs:
           image="$name:$sha"
           docker network inspect "$network" >/dev/null
           test "$(docker network inspect -f '{{.Internal}}' "$network")" = true
-          memory=6g
+          memory=8g
           available_kib=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
-          if [ "${available_kib:-0}" -lt 9437184 ]; then
+          if [ "${available_kib:-0}" -lt 12582912 ]; then
             echo "Insufficient host memory for a tested Studio deployment"
             exit 1
           fi
