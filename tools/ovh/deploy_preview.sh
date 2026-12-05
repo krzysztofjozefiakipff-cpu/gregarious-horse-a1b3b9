@@ -64,6 +64,24 @@ elif [ "$CONFIG_CHANGED" = 1 ]; then
     rollback; echo "BLOCKED: Caddy reload failed"; exit 14
   fi
 fi
+# Keep the photo studio on a dedicated network shared only with Caddy.
+STUDIO=carvamo-photo-studio
+STUDIO_NETWORK=carvamo_photo_studio_private
+connect_studio_network() {
+  if ! docker network inspect "$STUDIO_NETWORK" >/dev/null 2>&1; then
+    docker network create --internal "$STUDIO_NETWORK" >/dev/null || return 1
+  fi
+  [ "$(docker network inspect -f '{{.Internal}}' "$STUDIO_NETWORK")" = true ] || return 1
+  local container
+  for container in "$STUDIO" "$NAME"; do
+    if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$container" | grep -q "\"$STUDIO_NETWORK\""; then
+      docker network connect "$STUDIO_NETWORK" "$container" || return 1
+    fi
+  done
+}
+if docker container inspect "$STUDIO" >/dev/null 2>&1 && ! connect_studio_network; then
+  rollback; echo "BLOCKED: photo studio network setup failed"; exit 15
+fi
 # Keep the reverse proxy on the private backend network without publishing API ports.
 if docker network inspect carvamo_backend_private >/dev/null 2>&1; then
   if ! docker inspect -f '{{json .NetworkSettings.Networks}}' "$NAME" | grep -q '"carvamo_backend_private"'; then
@@ -82,6 +100,19 @@ for i in $(seq 1 18); do
 done
 if [ "$OK" != 1 ]; then
   rollback; echo "BLOCKED: preview HTTPS health check failed"; exit 13
+fi
+if docker container inspect "$STUDIO" >/dev/null 2>&1; then
+  STUDIO_OK=0
+  for i in $(seq 1 18); do
+    if [ "$(curl -fsS --max-time 8 --resolve "studio.carvamo.com:443:127.0.0.1" "https://studio.carvamo.com/_stcore/health" 2>/dev/null)" = ok ]; then
+      STUDIO_OK=1; break
+    fi
+    sleep 5
+  done
+  if [ "$STUDIO_OK" != 1 ]; then
+    rollback; echo "BLOCKED: photo studio HTTPS health check failed"; exit 16
+  fi
+  echo "PHOTO STUDIO HTTPS HEALTH: OK"
 fi
 rm -f "$UPLOAD" "$CONFIG_UPLOAD" "$BASE/Caddyfile.previous"
 echo "PREVIEW DEPLOYED: $SHA"

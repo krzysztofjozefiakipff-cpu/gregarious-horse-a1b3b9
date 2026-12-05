@@ -24,3 +24,11 @@ lejek.carvamo.com, biegwyzej.pl, www.biegwyzej.pl {
     header X-Robots-Tag "noindex, nofollow"
     reverse_proxy carvamo-lejek:8075
 }
+
+# Testowe studio zdjęć, osobna subdomena i sieć kontenerów.
+studio.carvamo.com {
+    encode gzip
+    header X-Robots-Tag "noindex, nofollow, noarchive"
+    header X-Content-Type-Options "nosniff"
+    reverse_proxy carvamo-photo-studio:8501
+}
