@@ -2,7 +2,7 @@ name: Photo Studio OVH staging
 on:
   push:
     branches: [prototype/carvamo-photo-studio]
-    paths: ['.github/workflows/photo-studio-ovh.yml']
+    paths: ['.github/workflows/photo-studio-ovh.yml', 'experiments/photo-studio/**']
 permissions:
   contents: read
 concurrency: photo-studio-ovh
@@ -25,35 +25,73 @@ jobs:
           printf '%s\n' "$SSH_KEY" > ~/.ssh/studio
           chmod 600 ~/.ssh/studio
           printf '%s\n' "$HOST_KEY" > ~/.ssh/known_hosts
-          ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'mkdir -p "$HOME/carvamo-photo-studio"'
-          tar -C experiments/photo-studio -czf - app.py requirements.txt batch.py | ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'tar -xzf - -C "$HOME/carvamo-photo-studio"'
-          ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 'sh -s' <<'REMOTE'
-          set -eu
-          cd "$HOME/carvamo-photo-studio"
-          if docker container inspect carvamo-photo-studio >/dev/null 2>&1; then
-            echo "Existing studio container; refusing replacement"
-            exit 1
+          ssh_studio() {
+            ssh -i ~/.ssh/studio -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes carvamo-deploy@146.59.52.16 "$@"
+          }
+          release="carvamo-photo-studio/releases/$GITHUB_SHA"
+          ssh_studio "mkdir -p $release"
+          tar -C experiments/photo-studio -czf - app.py requirements.txt batch.py studio.py showroom.png Dockerfile | ssh_studio "tar -xzf - -C $release"
+          ssh_studio "bash -s -- $GITHUB_SHA" <<'REMOTE'
+          set -euo pipefail
+          sha="$1"
+          cd "$HOME/carvamo-photo-studio/releases/$sha"
+          name=carvamo-photo-studio
+          previous="$name-previous-${sha:0:12}"
+          network=carvamo_photo_studio_private
+          image="$name:$sha"
+          docker network inspect "$network" >/dev/null
+          test "$(docker network inspect -f '{{.Internal}}' "$network")" = true
+          docker build -t "$image" .
+          docker run --rm -i --network none --memory=3g --cpus=1.5 --pids-limit=256 --cap-drop=ALL \
+            --security-opt=no-new-privileges "$image" python - <<'PY'
+          from PIL import Image, ImageDraw
+          from studio import compose, create_session, detect_contacts
+          session = create_session()
+          mask = session.predict(Image.new("RGB", (640, 480), "#555555"))[0]
+          assert mask.size == (640, 480)
+          car = Image.new("RGBA", (600, 300))
+          draw = ImageDraw.Draw(car)
+          draw.rounded_rectangle((0, 0, 599, 230), radius=75, fill="#666666")
+          draw.ellipse((45, 170, 170, 299), fill="#252525")
+          draw.ellipse((430, 170, 560, 299), fill="#252525")
+          contacts = detect_contacts(car, "side")
+          assert len(contacts) == 2, contacts
+          assert compose(car, "CARVAMO", "side", contacts).mode == "RGB"
+          assert compose(car, "Classic White", "straight", ()).size == (1600, 1200)
+          print("Photo Studio CPU inference and composition OK")
+          PY
+          had_previous=0
+          if docker container inspect "$name" >/dev/null 2>&1; then
+            docker rename "$name" "$previous"
+            had_previous=1
           fi
-          cat > Dockerfile <<'EOF'
-          FROM python:3.11-slim
-          WORKDIR /app
-          RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 && rm -rf /var/lib/apt/lists/*
-          COPY requirements.txt .
-          RUN pip install --no-cache-dir -r requirements.txt
-          COPY app.py batch.py ./
-          RUN useradd -m studio
-          USER studio
-          ENV U2NET_HOME=/home/studio/.u2net OMP_NUM_THREADS=2
-          RUN python -c "from rembg import new_session; new_session('u2net')"
-          CMD ["streamlit","run","app.py","--server.address=0.0.0.0","--server.port=8501","--server.maxUploadSize=20","--browser.gatherUsageStats=false"]
-          EOF
-          docker build -t carvamo-photo-studio:prototype .
-          docker run -d --name carvamo-photo-studio --restart unless-stopped --memory=2g --cpus=1.5 --pids-limit=256 --cap-drop=ALL --security-opt=no-new-privileges -p 127.0.0.1:18501:8501 carvamo-photo-studio:prototype
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:18501/_stcore/health; then exit 0; fi
+          rollback() {
+            docker rm -f "$name" >/dev/null 2>&1 || true
+            if [ "$had_previous" = 1 ]; then
+              docker rename "$previous" "$name"
+              docker start "$name" >/dev/null
+            fi
+          }
+          trap rollback ERR
+          if [ "$had_previous" = 1 ]; then
+            docker stop "$previous" >/dev/null
+          fi
+          docker run -d --name "$name" --restart unless-stopped --network "$network" \
+            --memory=3g --cpus=1.5 --pids-limit=256 --cap-drop=ALL --security-opt=no-new-privileges \
+            -p 127.0.0.1:18501:8501 "$image" >/dev/null
+          healthy=0
+          for i in $(seq 1 25); do
+            if [ "$(docker exec "$name" python -c 'from urllib.request import urlopen; print(urlopen("http://127.0.0.1:8501/_stcore/health", timeout=5).read().decode())' 2>/dev/null)" = ok ] \
+              && [ "$(curl -fsS --max-time 5 --resolve studio.carvamo.com:443:127.0.0.1 https://studio.carvamo.com/_stcore/health 2>/dev/null)" = ok ]; then
+              healthy=1
+              break
+            fi
             sleep 2
           done
-          docker logs --tail 30 carvamo-photo-studio
-          docker rm -f carvamo-photo-studio
-          exit 1
+          if [ "$healthy" != 1 ]; then
+            docker logs --tail 30 "$name"
+            false
+          fi
+          trap - ERR
+          echo "PHOTO STUDIO HTTPS HEALTH: OK"
           REMOTE
